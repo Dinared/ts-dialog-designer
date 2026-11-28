@@ -2,6 +2,8 @@
 
 A small browser-based editor for dialogue trees. You draw the tree as a flowchart and export it as a TypeScript file.
 
+![The Dialog Tool editor with the sample "Merchant intro" dialogue: node types in the toolbar, the dialogue as a flowchart on the canvas, and the Dialogue tab on the right.](docs/screenshots/app.png)
+
 ```sh
 npm install
 npm run dev      # start the editor
