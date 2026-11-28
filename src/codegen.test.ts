@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { generate, toIdentifier, validate } from "./codegen";
+import { generate, generateDefinitions, toIdentifier, validate } from "./codegen";
 import { deserialize, sampleProject } from "./project";
 
 const tsc = resolve(__dirname, "../node_modules/.bin/tsc");
@@ -17,7 +17,7 @@ const MAIN_MODULE = [
 /**
  * Type-checks a generated file with the real compiler; returns tsc output ("" on success).
  * The file is placed in a "dialogues" folder next to a Main.ts holding `main` (null: check without Main),
- * `depth` sub-folders further down.
+ * `depth` sub-folders further down. "dialogues" also gets the generated Definitions.ts, as the editor writes it.
  */
 function typecheck(code: string, main: string | null = MAIN_MODULE, depth = 0): string {
   const dir = mkdtempSync(join(tmpdir(), "dialog-tool-"));
@@ -25,6 +25,7 @@ function typecheck(code: string, main: string | null = MAIN_MODULE, depth = 0): 
     if (main !== null) writeFileSync(join(dir, "Main.ts"), main);
     const sub = ["dialogues", ...Array.from({ length: depth }, (_, i) => `sub${i}`)];
     mkdirSync(join(dir, ...sub), { recursive: true });
+    writeFileSync(join(dir, "dialogues", "Definitions.ts"), generateDefinitions());
     writeFileSync(join(dir, ...sub, "dialogue.ts"), code);
     execFileSync(tsc, ["--noEmit", "--strict", "--target", "ES2022", "--module", "ESNext", "--moduleResolution", "bundler", [...sub, "dialogue.ts"].join("/")], {
       cwd: dir,
@@ -80,7 +81,6 @@ describe("generate", () => {
     const code = generate(settings, nodes, edges);
     expect(code).toContain(`firstNode: "${portrait}"`);
     expect(code.startsWith('import * as Main from "../Main";\n')).toBe(true);
-    expect(code).toContain("content: () => Main.AssetImage;");
     expect(code).not.toContain("ImageNodeContent");
     // Image: returned expression, not quoted.
     expect(code).toContain(`"${portrait}": {\n      type: "image",\n      content: () => {\n        return Main.MerchantSmiling;`);
@@ -130,6 +130,8 @@ describe("generate", () => {
     expect(errors(withContent(offerLabel, "merchantIntro"))).toEqual([expect.stringContaining("clashes")]);
     expect(errors(withContent(offerLabel, "Dialogue"))).toEqual([expect.stringContaining("clashes")]);
     expect(errors(withContent(offerLabel, "Main"))).toEqual([expect.stringContaining("clashes")]);
+    // The other Dialogue types live in Definitions.ts and aren't imported, so their names are free.
+    expect(errors(withContent(offerLabel, "DialogueNode"))).toEqual([]);
     expect(errors(withContent(retry, ""))).toEqual([expect.stringContaining("target label is empty")]);
     const dup = withContent(retry, "MerchantOffer").concat({
       ...nodes.find((n) => n.id === offerLabel)!,
@@ -153,6 +155,25 @@ describe("generate", () => {
     const code = generate(settings, nodes, edges);
     expect(typecheck(TARGET_PROJECT + "\n" + code, null)).toContain("Cannot find module '../Main'");
     expect(typecheck(TARGET_PROJECT + "\n" + code)).toBe("");
+  });
+
+  it("imports the Dialogue type from Definitions.ts in the root folder", () => {
+    const code = generate(settings, nodes, edges);
+    expect(code).toContain('import type { Dialogue } from "./Definitions";');
+    expect(code).not.toContain("interface Dialogue");
+    expect(generate(settings, nodes, edges, 1)).toContain('import type { Dialogue } from "../Definitions";');
+    expect(generate(settings, nodes, edges, 3)).toContain('import type { Dialogue } from "../../../Definitions";');
+  });
+
+  it("generates a Definitions.ts that type-checks on its own", () => {
+    const defs = generateDefinitions();
+    expect(defs).toMatch(/^import \* as Main from "\.\.\/Main";\n/);
+    expect(defs).toContain("export interface Dialogue {");
+    expect(defs).toContain("content: () => Main.AssetImage;");
+    // The helper writes Definitions.ts; a file that uses it pulls it into the compile.
+    const user = 'import type { Dialogue } from "./Definitions";\nexport const d: Dialogue | null = null;\n';
+    expect(typecheck(user)).toBe("");
+    expect(typecheck(user, null)).toContain("Cannot find module '../Main'");
   });
 
   it("adds a ../ to the Main import for every sub-folder level", () => {

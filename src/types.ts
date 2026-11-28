@@ -23,8 +23,6 @@ export interface ProjectSettings {
   name: string;
   /** Emitted verbatim at the top of the exported file (imports, etc). */
   header: string;
-  /** Whether the exported file declares its own Dialogue types. */
-  includeTypes: boolean;
   /** Id of the first node (exported as `firstNode`). */
   startNodeId: string | null;
 }

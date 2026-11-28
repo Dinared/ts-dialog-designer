@@ -1,4 +1,4 @@
-import { fileNameFor, mainImport, toIdentifier } from "../codegen";
+import { definitionsImport, fileNameFor, mainImport, toIdentifier } from "../codegen";
 import { depthOf, joinPath, jsonNameFor, tsNameForJson } from "../folder";
 import type { Problem, ProjectSettings } from "../types";
 
@@ -38,8 +38,9 @@ export default function ProjectPanel({ settings, problems, onChange, onSelectNod
             ))}
           </select>
           <small className="muted">
-            Choose another folder to move the dialogue there when you save. Imports Main with{" "}
-            <code>{mainImport(depthOf(location.folder))}</code>
+            Choose another folder to move the dialogue there when you save. From there it imports{" "}
+            <code>{mainImport(depthOf(location.folder))}</code> and{" "}
+            <code>{definitionsImport(depthOf(location.folder))}</code>
           </small>
         </label>
       )}
@@ -53,16 +54,8 @@ export default function ProjectPanel({ settings, problems, onChange, onSelectNod
           spellCheck={false}
           onChange={(e) => onChange({ header: e.target.value })}
         />
-        <small className="muted">Emitted at the top of the file, after the Main import — put any other imports your content needs here.</small>
+        <small className="muted">Emitted at the top of the file, after the Main and Definitions imports. Put any other imports your content needs here.</small>
       </label>
-
-      <label className="check">
-        <input type="checkbox" checked={settings.includeTypes} onChange={(e) => onChange({ includeTypes: e.target.checked })} />
-        Include Dialogue type definitions in the export
-      </label>
-      {!settings.includeTypes && (
-        <small className="muted">Make sure the header imports <code>Dialogue</code>.</small>
-      )}
 
       <div className="panel-title sub">Problems {problems.length > 0 && <span className="count">{problems.length}</span>}</div>
       {problems.length === 0 ? (

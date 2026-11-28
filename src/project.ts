@@ -8,7 +8,6 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export const defaultSettings = (): ProjectSettings => ({
   name: "New dialogue",
   header: "",
-  includeTypes: true,
   startNodeId: null,
 });
 
@@ -49,8 +48,13 @@ export function deserialize(raw: unknown): { settings: ProjectSettings; nodes: D
   for (const n of file.nodes) idMap.set(n.id, UUID_RE.test(n.id) ? n.id : crypto.randomUUID());
   const mapId = (id: string) => idMap.get(id) ?? id;
 
-  // `params` (function parameters) was a setting in older project files; it's no longer used.
-  const { params: _dropped, ...saved } = (file.settings ?? {}) as Partial<ProjectSettings> & { params?: unknown };
+  // Older project files had settings that are no longer used: `params` (function parameters) and
+  // `includeTypes` (the types now live in Definitions.ts).
+  const {
+    params: _params,
+    includeTypes: _includeTypes,
+    ...saved
+  } = (file.settings ?? {}) as Partial<ProjectSettings> & { params?: unknown; includeTypes?: unknown };
   const settings: ProjectSettings = { ...defaultSettings(), ...saved };
   if (settings.startNodeId) settings.startNodeId = mapId(settings.startNodeId);
 

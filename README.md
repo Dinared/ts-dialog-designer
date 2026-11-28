@@ -18,7 +18,7 @@ npm run build
 - The **Dialogue** tab holds the export settings and lists any problems. Click a problem to jump to its node.
 - The **TypeScript** tab shows a live preview of the export.
 - **Open folder…** to work in a folder on disk. The panel on the left shows its `*.dialog.json` files as a tree, sub-folders included (hidden folders and `node_modules` are skipped). Click a file to open it. Hover a folder (or use the buttons next to the root) and click **+** for a new dialogue in it or **+📁** for a new sub-folder.
-- **Save** (<kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>S</kbd>) writes `<Name>.dialog.json` (the editable source) and `<Name>.ts` (the export) side by side in the dialogue's folder. If the dialogue has errors, only the `.json` is written and the existing `.ts` is left unchanged. Renaming a dialogue renames both files when you save. Picking another **Folder** in the Dialogue tab moves both files there when you save.
+- **Save** (<kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>S</kbd>) writes `<Name>.dialog.json` (the editable source) and `<Name>.ts` (the export) side by side in the dialogue's folder. If the dialogue has errors, only the `.json` is written and the existing `.ts` is left unchanged. Renaming a dialogue renames both files when you save. Picking another **Folder** in the Dialogue tab moves both files there when you save. Saving also writes `Definitions.ts` (the shared `Dialogue` types, see below) to the root of the opened folder if it's missing or out of date. It's generated, so don't edit it by hand.
 - Your work is also autosaved in the browser, and the last folder is remembered. After a reload, click **Reopen <folder>** if the browser asks for access again.
 - Folder access needs a Chromium-based browser (Chrome, Edge, Opera…). Other browsers get **Open…** / **Save project** / **Export .ts** instead, which upload and download single files.
 
@@ -44,12 +44,14 @@ Branch conditions are meant to be evaluated in order: the first one that returns
 - **File header** is emitted verbatim near the top of the file. Put any other imports your content needs here.
 
 Every exported file starts with `import * as Main from "../Main";`, with one more `../` for every sub-folder level below the opened folder (`npcs/merchant/X.ts` imports `"../../../Main"`). So `Main` sits next to the opened dialogue folder. `Main` lives in the project the file is used in (not in this tool) and must export the images that image nodes name and the `AssetImage` type. The label name `Main` is reserved because of this import.
-- **Include Dialogue type definitions**: when this is on, the file declares the `Dialogue` / `DialogueNode` types itself. Turn it off if your project already defines them, and import `Dialogue` in the header instead.
+
+The `Dialogue` / `DialogueNode` types live in one shared `Definitions.ts` in the root of the opened folder. It imports `"../Main"` for `AssetImage`. Every exported file imports `Dialogue` from it, so `Dialogue` is also a reserved label name: `X.ts` in the root imports `"./Definitions"`, and `npcs/merchant/X.ts` imports `"../../Definitions"`. In browsers without folder access, download it from the TypeScript tab and put it next to your exported files.
 
 ## Example output
 
 ```ts
 import * as Main from "../Main";
+import type { Dialogue } from "./Definitions";
 
 // …
 

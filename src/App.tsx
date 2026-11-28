@@ -18,7 +18,7 @@ import DialogueNode, { StartNodeContext } from "./components/DialogueNode";
 import Inspector from "./components/Inspector";
 import ProjectPanel from "./components/ProjectPanel";
 import FileTree from "./components/FileTree";
-import { fileNameFor, generate, validate } from "./codegen";
+import { DEFINITIONS_FILE, fileNameFor, generate, generateDefinitions, validate } from "./codegen";
 import { defaultSettings, deserialize, makeNode, sampleProject, serialize, uid } from "./project";
 import {
   createFolder,
@@ -374,8 +374,10 @@ export default function App() {
     try {
       const json = JSON.stringify(serialize(settings, nodes, edges), null, 2) + "\n";
       await writeText(dir, target, json);
+      let definitions: "created" | "updated" | null = null;
       if (errors.length === 0) {
         await writeText(dir, tsNameForJson(target), generate(settings, nodes, edges, depthOf(folder)));
+        definitions = await ensureDefinitions(dir);
       }
       if (currentFile && currentFile !== target) {
         await removeFile(dir, currentFile);
@@ -390,13 +392,30 @@ export default function App() {
           "warning",
         );
       } else {
-        showStatus(`Saved ${target} and ${tsNameForJson(target)}.`);
+        showStatus(
+          `Saved ${target} and ${tsNameForJson(target)}.` +
+            (definitions ? ` ${definitions === "created" ? "Created" : "Updated"} ${DEFINITIONS_FILE}.` : ""),
+        );
       }
     } catch (err) {
       showStatus(`Save failed: ${(err as Error).message}`, "error");
     } finally {
       setBusy(false);
     }
+  };
+
+  /** Writes Definitions.ts to the root of the folder if it's missing or out of date. */
+  const ensureDefinitions = async (d: FileSystemDirectoryHandle): Promise<"created" | "updated" | null> => {
+    const wanted = generateDefinitions();
+    let existing: string | null = null;
+    try {
+      existing = await readText(d, DEFINITIONS_FILE);
+    } catch (err) {
+      if ((err as DOMException).name !== "NotFoundError") throw err;
+    }
+    if (existing === wanted) return null;
+    await writeText(d, DEFINITIONS_FILE, wanted);
+    return existing === null ? "created" : "updated";
   };
 
   const save = () => {
@@ -589,9 +608,17 @@ export default function App() {
                 <div className="row">
                   <button onClick={copyCode}>{copied ? "Copied!" : "Copy"}</button>
                   {!supportsFolders && (
-                    <button className="primary" onClick={exportTs} disabled={errors.length > 0}>
-                      Download {fileNameFor(settings.name)}
-                    </button>
+                    <>
+                      <button className="primary" onClick={exportTs} disabled={errors.length > 0}>
+                        Download {fileNameFor(settings.name)}
+                      </button>
+                      <button
+                        onClick={() => download(DEFINITIONS_FILE, generateDefinitions(), "text/typescript")}
+                        title="The Dialogue types every export imports; put it next to the exported files"
+                      >
+                        Download {DEFINITIONS_FILE}
+                      </button>
+                    </>
                   )}
                 </div>
                 {errors.length > 0 && (
