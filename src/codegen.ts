@@ -1,0 +1,349 @@
+import {
+  FALLBACK_HANDLE,
+  KINDS,
+  NEXT_HANDLE,
+  isMulti,
+  type DEdge,
+  type DNode,
+  type Problem,
+  type ProjectSettings,
+} from "./types";
+
+const IND = "  ";
+
+const IDENT_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+const RESERVED = new Set(
+  (
+    "break case catch class const continue debugger default delete do else enum export extends false finally for " +
+    "function if import in instanceof new null return super switch this throw true try typeof var void while with " +
+    "as implements interface let package private protected public static yield any boolean number string symbol " +
+    "type from of async await undefined NaN Infinity"
+  ).split(" "),
+);
+/** Every exported file imports this module; image nodes and their type come from it. */
+export const MAIN_IMPORT = 'import * as Main from "../Main";';
+const IMAGE_PREFIX = "Main.ImageContent.";
+
+/** Image content names an entry of Main.ImageContent; a prefix the user typed themselves is dropped. */
+function imageExpression(content: string): string {
+  const e = content.trim();
+  return IMAGE_PREFIX + (e.startsWith(IMAGE_PREFIX) ? e.slice(IMAGE_PREFIX.length) : e);
+}
+
+const TYPE_NAMES = [
+  "Main",
+  "Dialogue",
+  "DialogueNode",
+  "DialogueNodeId",
+  "DialogueScriptNode",
+  "DialogueImageNode",
+  "DialogueTextNode",
+  "DialogueBranch",
+  "DialogueBranchNode",
+  "DialogueChoice",
+  "DialogueChoiceNode",
+  "DialogueLabelNode",
+  "DialogueGotoNode",
+];
+
+/** Why `name` can't be used as a TypeScript identifier, or null if it can. */
+export function identifierProblem(name: string): string | null {
+  if (!name) return "is empty";
+  if (!IDENT_RE.test(name)) return "must start with a letter, _ or $ and contain only letters, digits, _ and $";
+  if (RESERVED.has(name)) return "is a reserved word";
+  return null;
+}
+
+/** "Village elder intro" -> "villageElderIntro" */
+export function toIdentifier(name: string): string {
+  const parts = name.split(/[^A-Za-z0-9_$]+/).filter(Boolean);
+  if (parts.length === 0) return "dialogue";
+  let id = parts
+    .map((p, i) => (i === 0 ? p[0].toLowerCase() + p.slice(1) : p[0].toUpperCase() + p.slice(1)))
+    .join("");
+  if (/^[0-9]/.test(id)) id = "_" + id;
+  return id;
+}
+
+export function fileNameFor(name: string): string {
+  const base = name.trim().replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "");
+  return (base || "dialogue") + ".ts";
+}
+
+/** "Text node 1a2b3c4d" — used in problem messages. */
+export function describeNode(n: DNode): string {
+  return `${KINDS[n.data.kind].label} node ${n.id.slice(0, 8)}`;
+}
+
+export function validate(settings: ProjectSettings, nodes: DNode[], edges: DEdge[]): Problem[] {
+  const problems: Problem[] = [];
+  if (nodes.length === 0) {
+    problems.push({ level: "error", message: "The dialogue has no nodes." });
+    return problems;
+  }
+
+  const start = nodes.find((n) => n.id === settings.startNodeId);
+  if (!start) problems.push({ level: "error", message: "No first node is set." });
+
+  const constName = toIdentifier(settings.name);
+  const labelOwners = new Map<string, string>();
+  for (const n of nodes) {
+    const label = describeNode(n);
+    const name = n.data.content.trim();
+    if (n.data.kind === "label") {
+      const bad = identifierProblem(name);
+      if (bad) {
+        problems.push({ level: "error", message: `${label}: name ${bad}.`, nodeId: n.id });
+      } else if (labelOwners.has(name)) {
+        problems.push({ level: "error", message: `Label "${name}" is defined more than once.`, nodeId: n.id });
+      } else if (name === constName || name === "Main" || (settings.includeTypes && TYPE_NAMES.includes(name))) {
+        problems.push({ level: "error", message: `Label "${name}" clashes with a name the export already uses.`, nodeId: n.id });
+      } else {
+        labelOwners.set(name, n.id);
+      }
+    }
+    if (n.data.kind === "goto") {
+      const bad = identifierProblem(name);
+      if (bad) problems.push({ level: "error", message: `${label}: target label ${bad}.`, nodeId: n.id });
+    }
+    if (n.data.kind === "image" && !n.data.content.trim()) {
+      problems.push({ level: "warning", message: `${label} has no content.`, nodeId: n.id });
+    }
+    if (isMulti(n.data.kind)) {
+      if (n.data.items.length === 0) {
+        problems.push({ level: "warning", message: `${label} has no entries.`, nodeId: n.id });
+      }
+      if (n.data.kind === "branch" && n.data.items.some((it) => !it.content.trim())) {
+        problems.push({
+          level: "warning",
+          message: `${label} has an empty condition (exports as false).`,
+          nodeId: n.id,
+        });
+      }
+    }
+  }
+
+  if (start) {
+    // Labels are entry points too (other dialogues may jump to them), and a goto leads to its label.
+    const roots = [start.id, ...nodes.filter((n) => n.data.kind === "label").map((n) => n.id)];
+    const reachable = new Set<string>(roots);
+    const queue = [...roots];
+    const gotoTarget = (id: string) => {
+      const n = nodes.find((x) => x.id === id);
+      return n?.data.kind === "goto" ? labelOwners.get(n.data.content.trim()) : undefined;
+    };
+    while (queue.length) {
+      const id = queue.shift()!;
+      const targets = edges.filter((e) => e.source === id).map((e) => e.target);
+      const jump = gotoTarget(id);
+      if (jump) targets.push(jump);
+      for (const t of targets) {
+        if (!reachable.has(t)) {
+          reachable.add(t);
+          queue.push(t);
+        }
+      }
+    }
+    for (const n of nodes) {
+      if (!reachable.has(n.id)) {
+        problems.push({
+          level: "warning",
+          message: `${describeNode(n)} is not reachable from the first node or any label.`,
+          nodeId: n.id,
+        });
+      }
+    }
+  }
+  return problems;
+}
+
+function indentLines(text: string, prefix: string): string {
+  return text
+    .split("\n")
+    .map((l) => (l.trim() ? prefix + l : ""))
+    .join("\n");
+}
+
+/** `return <expr>;` with the expression's trailing semicolons removed. */
+function returnStatement(expr: string, ind: string): string {
+  const e = expr.trim().replace(/;+\s*$/, "");
+  if (!e.includes("\n")) return `${ind}return ${e};`;
+  return `${ind}return (\n${indentLines(e, ind + IND)}\n${ind});`;
+}
+
+function fn(params: string, body: string, ind: string): string {
+  return `(${params}) => {\n${body}\n${ind}}`;
+}
+
+function typeDefinitions(params: string): string {
+  const f = (ret: string) => `(${params}) => ${ret}`;
+  return `export type DialogueNodeId = string;
+
+export interface DialogueScriptNode {
+  type: "script";
+  content: ${f("void")};
+  next: DialogueNodeId | null;
+}
+
+export interface DialogueImageNode {
+  type: "image";
+  content: ${f("Main.AssetImage")};
+  next: DialogueNodeId | null;
+}
+
+export interface DialogueTextNode {
+  type: "text";
+  content: ${f("string")};
+  next: DialogueNodeId | null;
+}
+
+export interface DialogueBranch {
+  condition: ${f("boolean")};
+  next: DialogueNodeId | null;
+}
+
+export interface DialogueBranchNode {
+  type: "branch";
+  /** Evaluated in order; the first condition that returns true is taken. */
+  branches: DialogueBranch[];
+  /** Taken when no condition returns true. */
+  fallback: DialogueNodeId | null;
+}
+
+export interface DialogueChoice {
+  text: ${f("string")};
+  next: DialogueNodeId | null;
+}
+
+export interface DialogueChoiceNode {
+  type: "choice";
+  choices: DialogueChoice[];
+}
+
+export interface DialogueLabelNode {
+  type: "label";
+  /** Also exported as a const holding this node's id, for gotos to target. */
+  name: string;
+  next: DialogueNodeId | null;
+}
+
+export interface DialogueGotoNode {
+  type: "goto";
+  /** The id held by the target label's const. */
+  next: DialogueNodeId;
+}
+
+export type DialogueNode =
+  | DialogueScriptNode
+  | DialogueImageNode
+  | DialogueTextNode
+  | DialogueBranchNode
+  | DialogueChoiceNode
+  | DialogueLabelNode
+  | DialogueGotoNode;
+
+export interface Dialogue {
+  name: string;
+  firstNode: DialogueNodeId;
+  nodes: Record<DialogueNodeId, DialogueNode>;
+}
+`;
+}
+
+export function generate(settings: ProjectSettings, nodes: DNode[], edges: DEdge[]): string {
+  const params = settings.params.trim();
+  const ids = new Set(nodes.map((n) => n.id));
+  const next = (nodeId: string, handle: string): string => {
+    const e = edges.find((ed) => ed.source === nodeId && (ed.sourceHandle ?? NEXT_HANDLE) === handle);
+    return e && ids.has(e.target) ? JSON.stringify(e.target) : "null";
+  };
+
+  const ordered = [...nodes].sort(
+    (a, b) => Number(b.id === settings.startNodeId) - Number(a.id === settings.startNodeId),
+  );
+
+  const i2 = IND.repeat(2);
+  const i3 = IND.repeat(3);
+  const i4 = IND.repeat(4);
+  const i5 = IND.repeat(5);
+
+  const nodeBlocks = ordered.map((n) => {
+    const { kind, content, items } = n.data;
+    const lines: string[] = [`${i2}${JSON.stringify(n.id)}: {`, `${i3}type: "${kind}",`];
+    switch (kind) {
+      case "script":
+        lines.push(`${i3}content: ${fn(params, indentLines(content.trimEnd(), i4), i3)},`);
+        lines.push(`${i3}next: ${next(n.id, NEXT_HANDLE)},`);
+        break;
+      case "image": {
+        const body = content.trim()
+          ? returnStatement(imageExpression(content), i4)
+          : `${i4}return undefined as unknown as Main.AssetImage; // TODO: empty image node`;
+        lines.push(`${i3}content: ${fn(params, body, i3)},`);
+        lines.push(`${i3}next: ${next(n.id, NEXT_HANDLE)},`);
+        break;
+      }
+      case "text":
+        lines.push(`${i3}content: ${fn(params, `${i4}return ${JSON.stringify(content)};`, i3)},`);
+        lines.push(`${i3}next: ${next(n.id, NEXT_HANDLE)},`);
+        break;
+      case "branch":
+        lines.push(`${i3}branches: [`);
+        for (const it of items) {
+          const body = it.content.trim() ? returnStatement(it.content, i5 + IND) : `${i5}${IND}return false;`;
+          lines.push(`${i4}{`);
+          lines.push(`${i5}condition: ${fn(params, body, i5)},`);
+          lines.push(`${i5}next: ${next(n.id, it.id)},`);
+          lines.push(`${i4}},`);
+        }
+        lines.push(`${i3}],`);
+        lines.push(`${i3}fallback: ${next(n.id, FALLBACK_HANDLE)},`);
+        break;
+      case "choice":
+        lines.push(`${i3}choices: [`);
+        for (const it of items) {
+          lines.push(`${i4}{`);
+          lines.push(`${i5}text: ${fn(params, `${i5}${IND}return ${JSON.stringify(it.content)};`, i5)},`);
+          lines.push(`${i5}next: ${next(n.id, it.id)},`);
+          lines.push(`${i4}},`);
+        }
+        lines.push(`${i3}],`);
+        break;
+      case "label":
+        lines.push(`${i3}name: ${JSON.stringify(content.trim())},`);
+        lines.push(`${i3}next: ${next(n.id, NEXT_HANDLE)},`);
+        break;
+      case "goto":
+        // The label's const, unquoted: it may be defined in this file or imported from another one.
+        lines.push(`${i3}next: ${content.trim() || "null"},`);
+        break;
+    }
+    lines.push(`${i2}},`);
+    return lines.join("\n");
+  });
+
+  const first = nodes.find((n) => n.id === settings.startNodeId);
+  const constName = toIdentifier(settings.name);
+  const out: string[] = [MAIN_IMPORT, "", "// Generated by dialog-tool. Do not edit by hand.", ""];
+  if (settings.header.trim()) out.push(settings.header.trimEnd(), "");
+  if (settings.includeTypes) out.push(typeDefinitions(params));
+  const labels = nodes.filter((n) => n.data.kind === "label" && n.data.content.trim());
+  if (labels.length) {
+    out.push("// Labels: each holds its label node's id, so gotos (here or in other files) can jump to it.");
+    for (const n of labels) out.push(`export const ${n.data.content.trim()} = ${JSON.stringify(n.id)};`);
+    out.push("");
+  }
+  out.push(
+    `export const ${constName}: Dialogue = {`,
+    `${IND}name: ${JSON.stringify(settings.name)},`,
+    `${IND}firstNode: ${JSON.stringify(first ? first.id : "")},`,
+    `${IND}nodes: {`,
+    ...nodeBlocks,
+    `${IND}},`,
+    `};`,
+    "",
+    `export default ${constName};`,
+    "",
+  );
+  return out.join("\n");
+}

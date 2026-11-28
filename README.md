@@ -1,2 +1,87 @@
-# ts-dialog-designer
+# Dialog Tool
 
+A small browser-based editor for dialogue trees. You draw the tree as a flowchart and export it as a TypeScript file.
+
+```sh
+npm install
+npm run dev      # start the editor
+npm test         # codegen tests (they also type-check the generated output with tsc)
+npm run build
+```
+
+## Using it
+
+- **Add nodes** with the toolbar buttons. Click a node to edit it in the **Node** tab. Node ids are UUIDs generated for you. The canvas shows the first 8 characters of each one.
+- **First node**: the first node you add becomes the dialogue's entry point, exported as `firstNode`. Use "Set as first node" in the Node tab to change it.
+- **Connect** a node by dragging from an output handle (the dot on the right) to another node. Each output leads to exactly one node. If you connect an output that's already connected, the new connection replaces the old one. An output with no connection ends the dialogue (`next: null`).
+- **Delete** the selected nodes or edges with <kbd>Delete</kbd>/<kbd>Backspace</kbd>.
+- The **Dialogue** tab holds the export settings and lists any problems. Click a problem to jump to its node.
+- The **TypeScript** tab shows a live preview of the export.
+- Your work is autosaved in the browser. Use **Save project** / **Open…** to keep it in files. `*.dialog.json` is the editable source, and the `.ts` file is a build output.
+
+## Node types
+
+| Node | Content | Exported as |
+|---|---|---|
+| Text | a string | `content: () => { return "…"; }` |
+| Script | statements | `content: () => { <statements> }` |
+| Image | the name of an image in `Main.ImageContent` (not quoted) | `content: () => { return Main.ImageContent.<name>; }` (typed as `Main.AssetImage`) |
+| Branching | *n* conditions + an "otherwise" output | `branches: [{ condition: () => { return <expr>; }, next }]`, `fallback` |
+| Choices | *n* option strings | `choices: [{ text: () => { return "…"; }, next }]` |
+| Label | a name (a valid identifier) | `{ type: "label", name: "…", next }`, plus `export const <Name> = "<node id>";` |
+| Goto | the name of a label | `{ type: "goto", next: <Name> }` (the label's const, unquoted) |
+
+A label is a named entry point, and flow continues through its output. Its const is emitted before the dialogue object. A goto has no output: it jumps to the label it names. The label doesn't have to be in the same dialogue. A goto to a label from another file works as long as that label's const is in scope, e.g. through an import in the file header. Labels can be entered from outside, so they count as entry points when the editor warns about unreachable nodes.
+
+Branch conditions are meant to be evaluated in order: the first one that returns `true` is taken, and `fallback` is used if none do. The player picks a choice manually.
+
+## Export settings
+
+- **Name** sets the file name and the exported const (`Merchant intro` → `Merchant_intro.ts`, `export const merchantIntro`).
+- **Function parameters** is added to every generated function, e.g. `ctx: GameContext`, so script, image and condition content can use `ctx`.
+- **File header** is emitted verbatim near the top of the file. Put any other imports your content needs here.
+
+Every exported file starts with `import * as Main from "../Main";`. `Main` lives in the project the file is used in (not in this tool) and must provide `ImageContent` (the images that image nodes name) and the `AssetImage` type. The label name `Main` is reserved because of this import.
+- **Include Dialogue type definitions**: when this is on, the file declares the `Dialogue` / `DialogueNode` types itself. Turn it off if your project already defines them, and import `Dialogue` in the header instead.
+
+## Example output
+
+```ts
+import * as Main from "../Main";
+
+// …
+
+export const merchantIntro: Dialogue = {
+  name: "Merchant intro",
+  firstNode: "0b3c6a4e-6f1d-4c55-9a43-2f6f1c0d8a01",
+  nodes: {
+    "0b3c6a4e-6f1d-4c55-9a43-2f6f1c0d8a01": {
+      type: "image",
+      content: () => {
+        return Main.ImageContent.MerchantSmiling;
+      },
+      next: "1d7e2b90-3a5c-4e8f-b0d2-7c9a4e6f1b02",
+    },
+    "3c1e8d5a-2f7b-4a96-8e3c-5d0f7a2b6c04": {
+      type: "branch",
+      branches: [
+        {
+          condition: () => {
+            return player.gold >= 10;
+          },
+          next: "4e6a0f27-9c3d-4b18-b5e2-8a7c1d3f9e05",
+        },
+      ],
+      fallback: "6a8d3e19-7b2c-4f50-a1d4-9e3f5b7c0a07",
+    },
+    // …
+  },
+};
+```
+
+## Layout
+
+- `src/codegen.ts`: validation and TypeScript generation. This is pure logic and has no React in it.
+- `src/project.ts`: the project file format, (de)serialization, and the sample dialogue.
+- `src/App.tsx`: the editor shell (React Flow canvas, toolbar, sidebar).
+- `src/components/`: the canvas node, the node inspector, and the dialogue settings panel.
