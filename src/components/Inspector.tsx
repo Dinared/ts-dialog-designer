@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, type ClipboardEvent, type KeyboardEvent } from "react";
 import { DEFAULT_IMAGE_TYPE, identifierProblem, type DialogueIndex } from "../codegen";
 import { uid } from "../project";
+import { CodeEditor } from "./Code";
 import { KINDS, isMulti, singleLine, type DNode, type DialogueNodeData, type NodeItem } from "../types";
 
 interface Props {
@@ -193,14 +194,24 @@ export default function Inspector({
       {!isMulti(kind) && !isName && kind !== "text" && (
         <label className="field">
           <span>Content</span>
-          <textarea
-            className={codeish ? "code" : ""}
-            rows={kind === "script" ? 8 : 4}
-            value={content}
-            placeholder={meta.placeholder}
-            spellCheck={!codeish}
-            onChange={(e) => onChange({ content: e.target.value })}
-          />
+          {kind === "script" ? (
+            <CodeEditor
+              className="code"
+              rows={8}
+              value={content}
+              placeholder={meta.placeholder}
+              onChange={(e) => onChange({ content: e.target.value })}
+            />
+          ) : (
+            <textarea
+              className={codeish ? "code" : ""}
+              rows={4}
+              value={content}
+              placeholder={meta.placeholder}
+              spellCheck={!codeish}
+              onChange={(e) => onChange({ content: e.target.value })}
+            />
+          )}
         </label>
       )}
 
@@ -210,21 +221,33 @@ export default function Inspector({
           {items.map((it, i) => (
             <div key={it.id} className={`item-row${kind === "branch" ? " line" : ""}`}>
               <span className="idx">{i + 1}</span>
-              <textarea
-                className={kind === "branch" ? "code line-field" : codeish ? "code" : ""}
-                rows={kind === "branch" ? 1 : 2}
-                value={it.content}
-                placeholder={meta.placeholder}
-                spellCheck={!codeish}
-                onKeyDown={(e) => {
-                  // Conditions are single-line: Enter doesn't add a line break.
-                  if (kind === "branch" && e.key === "Enter") e.preventDefault();
-                }}
-                onChange={(e) => {
-                  const value = kind === "branch" ? singleLine(e.target.value) : e.target.value;
-                  setItems(items.map((x) => (x.id === it.id ? { ...x, content: value } : x)));
-                }}
-              />
+              {kind === "branch" ? (
+                <CodeEditor
+                  className="code line-field"
+                  rows={1}
+                  value={it.content}
+                  placeholder={meta.placeholder}
+                  onKeyDown={(e) => {
+                    // Conditions are single-line: Enter doesn't add a line break.
+                    if (e.key === "Enter") e.preventDefault();
+                  }}
+                  onChange={(e) => {
+                    const value = singleLine(e.target.value);
+                    setItems(items.map((x) => (x.id === it.id ? { ...x, content: value } : x)));
+                  }}
+                />
+              ) : (
+                <textarea
+                  className={codeish ? "code" : ""}
+                  rows={2}
+                  value={it.content}
+                  placeholder={meta.placeholder}
+                  spellCheck={!codeish}
+                  onChange={(e) =>
+                    setItems(items.map((x) => (x.id === it.id ? { ...x, content: e.target.value } : x)))
+                  }
+                />
+              )}
               <div className="item-actions">
                 <button title="Move up" disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
                 <button title="Move down" disabled={i === items.length - 1} onClick={() => move(i, 1)}>↓</button>

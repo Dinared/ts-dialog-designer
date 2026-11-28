@@ -9,6 +9,16 @@
   --accent: #5b9cf0;
   --danger: #e0646f;
   --warn: #d9a84a;
+  /* TypeScript syntax highlighting */
+  --tok-keyword: #c792ea;
+  --tok-string: #c3e88d;
+  --tok-number: #f78c6c;
+  --tok-literal: #f78c6c;
+  --tok-comment: #7a7f8c;
+  --tok-function: #82aaff;
+  --tok-property: #b2ccd6;
+  --tok-type: #ffcb6b;
+  --tok-operator: #89ddff;
   --mono: ui-monospace, "JetBrains Mono", "Fira Code", Menlo, Consolas, monospace;
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
   font-size: 14px;
@@ -167,7 +177,8 @@ code { font-family: var(--mono); font-size: 12px; background: var(--panel-2); pa
 .badge { font-size: 9.5px; font-weight: 700; background: var(--accent); color: #0d1420; padding: 1px 5px; border-radius: 4px; }
 
 .dnode-body, .dnode-item { position: relative; padding: 7px 14px 7px 10px; }
-.dnode-body span, .dnode-item span:not(.idx) {
+/* The preview text (not the highlighted tokens inside it, which stay inline). */
+.dnode-body > span, .dnode-item > span:not(.idx) {
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
@@ -390,3 +401,61 @@ body.resizing { cursor: col-resize; user-select: none; }
 }
 .modal .code-view.preview { flex: none; margin-top: 4px; }
 .row.end { justify-content: flex-end; }
+
+/* ---- TypeScript syntax highlighting ---- */
+
+.tok-keyword { color: var(--tok-keyword); }
+.tok-string { color: var(--tok-string); }
+.tok-number { color: var(--tok-number); }
+.tok-literal { color: var(--tok-literal); }
+.tok-comment { color: var(--tok-comment); font-style: italic; }
+.tok-function { color: var(--tok-function); }
+.tok-property { color: var(--tok-property); }
+.tok-type { color: var(--tok-type); }
+.tok-operator { color: var(--tok-operator); }
+
+/*
+ * Highlighted editor: the textarea (transparent text, real caret and selection) sits over a <pre> with the
+ * highlighted code. Both get the same box, font and wrapping so every character lines up; the textarea keeps
+ * its usual look (border, focus colour) and the layer just draws the text.
+ */
+.code-editor { position: relative; width: 100%; min-width: 0; }
+.item-row .code-editor { flex: 1; }
+.code-editor-input {
+  position: relative;
+  z-index: 1;
+  display: block;
+  background: transparent !important;
+  color: var(--text);
+  -webkit-text-fill-color: transparent;
+  caret-color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  scrollbar-gutter: stable;
+}
+.code-editor-input::placeholder { -webkit-text-fill-color: var(--muted); color: var(--muted); }
+.code-editor-input::selection { -webkit-text-fill-color: var(--text); background: rgba(91, 156, 240, 0.35); }
+.code-editor-layer {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  pointer-events: none;
+  overflow: hidden;
+  scrollbar-gutter: stable;
+  /* Same box as the textarea (see input, textarea above), with the text visible. */
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: normal;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+textarea.line-field.code-editor-input, .code-editor-layer.line-field { line-height: 1.4; }
+.code-view .tok-comment { font-style: italic; }
+/* In editors, keep comments upright: the textarea's own (invisible) text isn't italic, and must line up. */
+.code-editor-layer .tok-comment { font-style: normal; }

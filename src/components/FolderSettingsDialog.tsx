@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Highlighted } from "./Code";
 import { DEFAULT_IMAGE_TYPE, DEFINITIONS_FILE, FOLDER_SETTINGS_FILE, type FolderSettings } from "../codegen";
 
 interface Props {
@@ -64,7 +65,9 @@ export default function FolderSettingsDialog({ folderName, settings, onSave, onC
             The type image nodes return, e.g. <code>Main.Sprite</code> or <code>string</code>. Written into{" "}
             {DEFINITIONS_FILE}, where <code>Main</code> is imported. Empty uses <code>{DEFAULT_IMAGE_TYPE}</code>.
           </small>
-          <pre className="code-view preview">{`export interface DialogueImageNode {\n  type: "image";\n  content: () => ${shownType};\n  …\n}`}</pre>
+          <pre className="code-view preview">
+            <Highlighted code={`export interface DialogueImageNode {\n  type: "image";\n  content: () => ${shownType};\n  // …\n}`} />
+          </pre>
         </label>
 
         <div className="field">
@@ -76,10 +79,9 @@ export default function FolderSettingsDialog({ folderName, settings, onSave, onC
             Image nodes return <code>Main.&lt;name&gt;</code>, and the default image type is <code>Main.AssetImage</code>,
             so <code>Main.ts</code> re-exports the image type and every image, e.g.:
           </p>
-          <pre className="code-view preview">{`// Main.ts
-export { AssetImage } from "../Assets/Asset";
-
-export * from "../Assets/AssetImg";`}</pre>
+          <pre className="code-view preview">
+            <Highlighted code={`// Main.ts\nexport { AssetImage } from "../Assets/Asset";\n\nexport * from "../Assets/AssetImg";`} />
+          </pre>
         </div>
 
         <div className="row end">

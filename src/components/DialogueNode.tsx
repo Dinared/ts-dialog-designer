@@ -1,5 +1,6 @@
 import { createContext, memo, useContext, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Handle, Position, useUpdateNodeInternals, type NodeProps } from "@xyflow/react";
+import { Highlighted } from "./Code";
 import { FALLBACK_HANDLE, KINDS, NEXT_HANDLE, type DNode } from "../types";
 
 export const StartNodeContext = createContext<string | null>(null);
@@ -11,9 +12,11 @@ export const GotoContext = createContext<{
   jumpFor: () => undefined,
 });
 
-function preview(text: string, fallback: string) {
+/** `highlight`: the text is TypeScript (a script or a condition). */
+function preview(text: string, fallback: string, highlight = false) {
   const t = text.trim();
-  return t ? <span>{t}</span> : <span className="muted">{fallback}</span>;
+  if (!t) return <span className="muted">{fallback}</span>;
+  return <span>{highlight ? <Highlighted code={t} /> : t}</span>;
 }
 
 function DialogueNodeView({ id, data, selected }: NodeProps<DNode>) {
@@ -43,7 +46,7 @@ function DialogueNodeView({ id, data, selected }: NodeProps<DNode>) {
           {data.items.map((it, i) => (
             <div key={it.id} className={`dnode-item${code ? " code" : ""}`}>
               <span className="idx">{i + 1}</span>
-              {preview(it.content, data.kind === "branch" ? "false" : "(empty)")}
+              {preview(it.content, data.kind === "branch" ? "false" : "(empty)", data.kind === "branch")}
               <Handle type="source" position={Position.Right} id={it.id} />
             </div>
           ))}
@@ -85,7 +88,7 @@ function DialogueNodeView({ id, data, selected }: NodeProps<DNode>) {
         </div>
       ) : (
         <div className={`dnode-body${code ? " code" : ""}`}>
-          {preview(data.content, data.kind === "label" ? "(no name)" : "(empty)")}
+          {preview(data.content, data.kind === "label" ? "(no name)" : "(empty)", data.kind === "script")}
           <Handle type="source" position={Position.Right} id={NEXT_HANDLE} />
         </div>
       )}

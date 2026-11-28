@@ -108,5 +108,6 @@ export const merchantIntro: Dialogue = {
 - `src/codegen.ts`: validation and TypeScript generation. This is pure logic and has no React in it.
 - `src/project.ts`: the project file format, (de)serialization, and the sample dialogue.
 - `src/App.tsx`: the editor shell (React Flow canvas, toolbar, sidebar).
+- `src/highlight.ts`: a small TypeScript tokenizer for syntax highlighting (`src/components/Code.tsx` renders it, and also provides the highlighted editor used for scripts and conditions).
 - `src/folder.ts`: reading and writing the opened folder and its sub-folders (File System Access API).
 - `src/components/`: the canvas node, the node inspector, the dialogue settings panel, and the file tree.
