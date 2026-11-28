@@ -30,7 +30,7 @@ npm run build
 | Text | one or more single-line strings | `content: () => { return ["…", "…"]; }` (typed as `string[]`) |
 | Script | statements | `content: () => { <statements> }` |
 | Image | the name of an image exported by `Main` (not quoted) | `content: () => { return Main.<name>; }` (typed as `Main.AssetImage`) |
-| Branching | *n* conditions + an "otherwise" output | `branches: [{ condition: () => { return <expr>; }, next }]`, `fallback` |
+| Branching | *n* single-line conditions + an "otherwise" output | `branches: [{ condition: () => { return <expr>; }, next }]`, `fallback` |
 | Choices | *n* option strings | `choices: [{ text: () => { return "…"; }, next }]` |
 | Label | a name (a valid identifier) | `{ type: "label", name: "…", next }`, plus `export const <Name> = "<node id>";` |
 | Goto | the name of a label | `{ type: "goto", next: <Name> }` (the label's const, unquoted) |

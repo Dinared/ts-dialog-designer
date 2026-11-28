@@ -311,7 +311,8 @@ export function generate(settings: ProjectSettings, nodes: DNode[], edges: DEdge
       case "branch":
         lines.push(`${i3}branches: [`);
         for (const it of items) {
-          const body = it.content.trim() ? returnStatement(it.content, i5 + IND) : `${i5}${IND}return false;`;
+          const condition = singleLine(it.content);
+          const body = condition.trim() ? returnStatement(condition, i5 + IND) : `${i5}${IND}return false;`;
           lines.push(`${i4}{`);
           lines.push(`${i5}condition: ${fn(body, i5)},`);
           lines.push(`${i5}next: ${next(n.id, it.id)},`);

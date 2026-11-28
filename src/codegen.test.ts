@@ -81,6 +81,15 @@ describe("generate", () => {
     expect(multi.nodes.find((n) => n.data.kind === "text")!.data.items[0].content).toBe("a b");
   });
 
+  it("makes old multi-line branch conditions single-line", () => {
+    const old = sampleProject();
+    const nodes = old.nodes.map((n) =>
+      n.data.kind === "branch" ? { ...n, data: { ...n.data, items: [{ id: "b_rich", content: "player.gold >= 10 &&\nplayer.gold < 99" }] } } : n,
+    );
+    const loaded = deserialize({ ...old, nodes });
+    expect(loaded.nodes.find((n) => n.data.kind === "branch")!.data.items[0].content).toBe("player.gold >= 10 && player.gold < 99");
+  });
+
   it("warns about text nodes with no lines or an empty line", () => {
     const messages = (lines: string[]) => {
       const ns = nodes.map((n) =>
@@ -231,6 +240,8 @@ describe("generate", () => {
     expect(code).toContain("content: () => {");
     expect(code).toContain("condition: () => {");
     expect(code).toContain("text: () => {");
+    // A condition is a single line, even if it came in with a line break.
+    expect(code).toContain("return player.gold >= 10 && player.gold < 99;");
     expect(code).toContain('return ["He said \\"hi\\" and left `${x}`"];');
     expect(code).toContain("return Main.MerchantSmiling;");
     expect(code).not.toContain("Main.Main.");

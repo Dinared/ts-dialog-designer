@@ -17,7 +17,7 @@ const HINTS: Record<DialogueNodeData["kind"], string> = {
   script: "Statements run as the body of a function.",
   image: "The name of an image exported by Main (not quoted), e.g. HeroSmiling. Exported as Main.<name>, returned as Main.AssetImage.",
   text: "Lines of text, returned from a function as an array of strings. Enter starts a new line; Backspace at the start of a line joins it to the previous one.",
-  branch: "Each condition is returned from a function as a boolean. The first one that's true is taken; otherwise the fallback output is used.",
+  branch: "Each condition is a single-line expression, returned from a function as a boolean. The first one that's true is taken; otherwise the fallback output is used.",
   choice: "Each choice text is returned from a function as a string. The player picks one.",
   label: "A named entry point. The name is exported as a const holding this node's id, so gotos here or in other files can jump to it. Flow continues through its output.",
   goto: "Jumps to a label by name. The label may live in another file, as long as its const is in scope there (e.g. imported in the file header).",
@@ -45,6 +45,23 @@ export default function Inspector({
       field.setSelectionRange(end, end);
     }, 0);
     return () => clearTimeout(t);
+  }, []);
+
+  // Single-line fields (text lines, branch conditions) word-wrap and grow to fit their text, then scroll.
+  // Re-fit them after every change (text edited, entries added, joined or reordered)...
+  useLayoutEffect(() => {
+    panel.current?.querySelectorAll<HTMLTextAreaElement>("textarea.line-field").forEach(fitHeight);
+  });
+
+  // ...and when the sidebar changes width.
+  useEffect(() => {
+    const el = panel.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() =>
+      el.querySelectorAll<HTMLTextAreaElement>("textarea.line-field").forEach(fitHeight),
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
   }, []);
 
   // Esc hands the keyboard back to the canvas, so Delete / Backspace delete the node again.
@@ -125,17 +142,22 @@ export default function Inspector({
         <div className="field">
           <span>{meta.itemLabel}s</span>
           {items.map((it, i) => (
-            <div key={it.id} className="item-row">
+            <div key={it.id} className={`item-row${kind === "branch" ? " line" : ""}`}>
               <span className="idx">{i + 1}</span>
               <textarea
-                className={codeish ? "code" : ""}
-                rows={2}
+                className={kind === "branch" ? "code line-field" : codeish ? "code" : ""}
+                rows={kind === "branch" ? 1 : 2}
                 value={it.content}
                 placeholder={meta.placeholder}
                 spellCheck={!codeish}
-                onChange={(e) =>
-                  setItems(items.map((x) => (x.id === it.id ? { ...x, content: e.target.value } : x)))
-                }
+                onKeyDown={(e) => {
+                  // Conditions are single-line: Enter doesn't add a line break.
+                  if (kind === "branch" && e.key === "Enter") e.preventDefault();
+                }}
+                onChange={(e) => {
+                  const value = kind === "branch" ? singleLine(e.target.value) : e.target.value;
+                  setItems(items.map((x) => (x.id === it.id ? { ...x, content: value } : x)));
+                }}
               />
               <div className="item-actions">
                 <button title="Move up" disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
@@ -171,20 +193,6 @@ function TextLines({ lines, onChange }: { lines: NodeItem[]; onChange: (lines: N
   const list = useRef<HTMLDivElement>(null);
   /** Field to put the caret in after the next render (a line was just split, joined or pasted). */
   const caret = useRef<{ id: string; pos: number } | null>(null);
-
-  // Re-fit every field after each change (a line's text, or lines added, joined or reordered).
-  useLayoutEffect(() => {
-    list.current?.querySelectorAll<HTMLTextAreaElement>("textarea[data-line]").forEach(fitHeight);
-  });
-
-  // Fields also re-wrap when the sidebar changes width.
-  useEffect(() => {
-    const el = list.current;
-    if (!el) return;
-    const observer = new ResizeObserver(() => el.querySelectorAll<HTMLTextAreaElement>("textarea[data-line]").forEach(fitHeight));
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
 
   useLayoutEffect(() => {
     if (!caret.current) return;

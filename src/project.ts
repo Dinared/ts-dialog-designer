@@ -77,7 +77,13 @@ export function deserialize(raw: unknown): { settings: ProjectSettings; nodes: D
         id: mapId(n.id),
         type: "dialogue" as const,
         position: n.position,
-        data: kind === "text" ? textData(content, items) : { kind, content: content ?? "", items: items ?? [] },
+        data:
+          kind === "text"
+            ? textData(content, items)
+            : kind === "branch"
+              ? // Conditions are single-line; older files could have line breaks in them.
+                { kind, content: "", items: (items ?? []).map((it) => ({ ...it, content: singleLine(it.content ?? "") })) }
+              : { kind, content: content ?? "", items: items ?? [] },
       };
     }),
     edges: file.edges.map((e) => ({ ...e, source: mapId(e.source), target: mapId(e.target) })),
