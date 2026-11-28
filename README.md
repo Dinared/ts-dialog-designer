@@ -28,7 +28,7 @@ npm run build
 |---|---|---|
 | Text | a string | `content: () => { return "…"; }` |
 | Script | statements | `content: () => { <statements> }` |
-| Image | the name of an image in `Main.ImageContent` (not quoted) | `content: () => { return Main.ImageContent.<name>; }` (typed as `Main.AssetImage`) |
+| Image | the name of an image exported by `Main` (not quoted) | `content: () => { return Main.<name>; }` (typed as `Main.AssetImage`) |
 | Branching | *n* conditions + an "otherwise" output | `branches: [{ condition: () => { return <expr>; }, next }]`, `fallback` |
 | Choices | *n* option strings | `choices: [{ text: () => { return "…"; }, next }]` |
 | Label | a name (a valid identifier) | `{ type: "label", name: "…", next }`, plus `export const <Name> = "<node id>";` |
@@ -44,7 +44,7 @@ Branch conditions are meant to be evaluated in order: the first one that returns
 - **Function parameters** is added to every generated function, e.g. `ctx: GameContext`, so script, image and condition content can use `ctx`.
 - **File header** is emitted verbatim near the top of the file. Put any other imports your content needs here.
 
-Every exported file starts with `import * as Main from "../Main";`. `Main` lives in the project the file is used in (not in this tool) and must provide `ImageContent` (the images that image nodes name) and the `AssetImage` type. The label name `Main` is reserved because of this import.
+Every exported file starts with `import * as Main from "../Main";`. `Main` lives in the project the file is used in (not in this tool) and must export the images that image nodes name and the `AssetImage` type. The label name `Main` is reserved because of this import.
 - **Include Dialogue type definitions**: when this is on, the file declares the `Dialogue` / `DialogueNode` types itself. Turn it off if your project already defines them, and import `Dialogue` in the header instead.
 
 ## Example output
@@ -61,7 +61,7 @@ export const merchantIntro: Dialogue = {
     "0b3c6a4e-6f1d-4c55-9a43-2f6f1c0d8a01": {
       type: "image",
       content: () => {
-        return Main.ImageContent.MerchantSmiling;
+        return Main.MerchantSmiling;
       },
       next: "1d7e2b90-3a5c-4e8f-b0d2-7c9a4e6f1b02",
     },

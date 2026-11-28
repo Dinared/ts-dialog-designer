@@ -20,11 +20,11 @@ const RESERVED = new Set(
     "type from of async await undefined NaN Infinity"
   ).split(" "),
 );
-/** Every exported file imports this module; image nodes and their type come from it. */
+/** Every exported file imports this module; image nodes name its exports, and their type comes from it. */
 export const MAIN_IMPORT = 'import * as Main from "../Main";';
-const IMAGE_PREFIX = "Main.ImageContent.";
+const IMAGE_PREFIX = "Main.";
 
-/** Image content names an entry of Main.ImageContent; a prefix the user typed themselves is dropped. */
+/** Image content names an export of Main; a `Main.` prefix the user typed themselves is dropped. */
 function imageExpression(content: string): string {
   const e = content.trim();
   return IMAGE_PREFIX + (e.startsWith(IMAGE_PREFIX) ? e.slice(IMAGE_PREFIX.length) : e);

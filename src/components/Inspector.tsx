@@ -14,7 +14,7 @@ interface Props {
 
 const HINTS: Record<DialogueNodeData["kind"], string> = {
   script: "Statements run as the body of a function.",
-  image: "The name of an image in Main.ImageContent (not quoted), e.g. HeroSmiling. Exported as Main.ImageContent.<name>, returned as Main.AssetImage.",
+  image: "The name of an image exported by Main (not quoted), e.g. HeroSmiling. Exported as Main.<name>, returned as Main.AssetImage.",
   text: "Returned from a function as a string.",
   branch: "Each condition is returned from a function as a boolean. The first one that's true is taken; otherwise the fallback output is used.",
   choice: "Each choice text is returned from a function as a string. The player picks one.",

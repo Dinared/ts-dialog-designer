@@ -11,7 +11,7 @@ const tsc = resolve(__dirname, "../node_modules/.bin/tsc");
 // What the target project's Main module provides (imported by every exported file as "../Main").
 const MAIN_MODULE = [
   "export type AssetImage = { src: string };",
-  "export declare const ImageContent: { MerchantSmiling: AssetImage };",
+  "export declare const MerchantSmiling: AssetImage;",
 ].join("\n");
 
 /**
@@ -74,8 +74,8 @@ describe("generate", () => {
     expect(code).toContain("content: () => Main.AssetImage;");
     expect(code).not.toContain("ImageNodeContent");
     // Image: returned expression, not quoted.
-    expect(code).toContain(`"${portrait}": {\n      type: "image",\n      content: () => {\n        return Main.ImageContent.MerchantSmiling;`);
-    expect(code).toMatch(new RegExp(`return Main.ImageContent.MerchantSmiling;\\n\\s+\\},\\n\\s+next: "${greeting}"`));
+    expect(code).toContain(`"${portrait}": {\n      type: "image",\n      content: () => {\n        return Main.MerchantSmiling;`);
+    expect(code).toMatch(new RegExp(`return Main.MerchantSmiling;\\n\\s+\\},\\n\\s+next: "${greeting}"`));
     // Text: returned string literal.
     expect(code).toContain('return "Welcome, traveler! Care to buy a map?";');
     // Script: statements inside the function body.
@@ -149,7 +149,7 @@ describe("generate", () => {
   it("passes function parameters and escapes text", () => {
     const s = { ...settings, params: "ctx: Ctx" };
     const ns = nodes.map((n) => {
-      if (n.id === portrait) return { ...n, data: { ...n.data, content: "Main.ImageContent.MerchantSmiling;" } };
+      if (n.id === portrait) return { ...n, data: { ...n.data, content: "Main.MerchantSmiling;" } };
       if (n.id === pay) return { ...n, data: { ...n.data, content: "ctx.gold -= 10;" } };
       if (n.id === greeting) return { ...n, data: { ...n.data, content: 'He said "hi"\nand left `${x}`' } };
       if (n.data.kind === "branch") {
@@ -160,8 +160,9 @@ describe("generate", () => {
     const code = generate(s, ns, edges);
     expect(code).toContain("content: (ctx: Ctx) => {");
     expect(code).toContain('return "He said \\"hi\\"\\nand left `${x}`";');
-    expect(code).toContain("return Main.ImageContent.MerchantSmiling;");
-    expect(code).not.toContain("Main.ImageContent.Main.");
+    expect(code).toContain("return Main.MerchantSmiling;");
+    expect(code).not.toContain("Main.Main.");
+    expect(code).not.toContain("ImageContent");
     expect(typecheck(code.replace("\n\n", "\n\ninterface Ctx { gold: number }\n"))).toBe("");
   });
 });
