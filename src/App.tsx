@@ -104,6 +104,16 @@ function download(fileName: string, text: string, mime: string) {
 
 type Tab = "node" | "project" | "code";
 
+/** The right panel's width: dragged by its left edge, remembered in the browser. */
+const SIDEBAR_KEY = "dialog-tool:sidebar-width";
+const SIDEBAR_DEFAULT = 380;
+const SIDEBAR_MIN = 280;
+/** Always leave the canvas at least this much room. */
+const CANVAS_MIN = 320;
+
+const clampSidebar = (w: number) =>
+  Math.round(Math.max(SIDEBAR_MIN, Math.min(w, window.innerWidth - CANVAS_MIN)));
+
 /** A connection that was dropped on empty canvas, waiting for a node type to be picked. */
 interface PendingDrop {
   /** Where it was dropped, in screen and in flow coordinates. */
@@ -128,6 +138,50 @@ export default function App() {
   const [settings, setSettings] = useState<ProjectSettings>(initial.project.settings);
   const [tab, setTab] = useState<Tab>("project");
   const [copied, setCopied] = useState(false);
+
+  const [sidebarWidth, setSidebarWidthState] = useState(() => {
+    const saved = Number(storageGet(SIDEBAR_KEY));
+    return clampSidebar(saved > 0 ? saved : SIDEBAR_DEFAULT);
+  });
+  const setSidebarWidth = (w: number) => {
+    const width = clampSidebar(w);
+    setSidebarWidthState(width);
+    storageSet(SIDEBAR_KEY, String(width));
+  };
+  // Keep it within bounds when the window shrinks.
+  useEffect(() => {
+    const onResize = () => setSidebarWidthState((w) => clampSidebar(w));
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  const startSidebarDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const handle = e.currentTarget;
+    handle.setPointerCapture(e.pointerId);
+    const startX = e.clientX;
+    const startWidth = sidebarWidth;
+    document.body.classList.add("resizing");
+    const onMove = (ev: PointerEvent) => setSidebarWidth(startWidth + (startX - ev.clientX));
+    const onUp = () => {
+      handle.removeEventListener("pointermove", onMove);
+      handle.removeEventListener("pointerup", onUp);
+      handle.removeEventListener("pointercancel", onUp);
+      document.body.classList.remove("resizing");
+    };
+    handle.addEventListener("pointermove", onMove);
+    handle.addEventListener("pointerup", onUp);
+    handle.addEventListener("pointercancel", onUp);
+  };
+
+  const onSidebarHandleKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = e.shiftKey ? 80 : 20;
+    if (e.key === "ArrowLeft") setSidebarWidth(sidebarWidth + step);
+    else if (e.key === "ArrowRight") setSidebarWidth(sidebarWidth - step);
+    else return;
+    e.preventDefault();
+  };
   const fileInput = useRef<HTMLInputElement>(null);
   const rf = useReactFlow<DNode, DEdge>();
 
@@ -645,7 +699,20 @@ export default function App() {
           )}
         </div>
 
-        <aside className="sidebar">
+        <div
+          className="sidebar-resizer"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize panel"
+          aria-valuenow={sidebarWidth}
+          aria-valuemin={SIDEBAR_MIN}
+          tabIndex={0}
+          title="Drag to resize. Double-click to reset."
+          onPointerDown={startSidebarDrag}
+          onDoubleClick={() => setSidebarWidth(SIDEBAR_DEFAULT)}
+          onKeyDown={onSidebarHandleKey}
+        />
+        <aside className="sidebar" style={{ width: sidebarWidth }}>
           <nav className="tabs">
             <button className={tab === "node" ? "active" : ""} disabled={!selectedNode} onClick={() => setTab("node")}>
               Node
