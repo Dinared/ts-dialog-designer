@@ -38,17 +38,22 @@ function imageExpression(content: string): string {
 export interface FolderSettings {
   /** The type image nodes return, as written in Definitions.ts (where Main is imported). */
   imageType: string;
+  /**
+   * Whether every dialogue export starts with `import * as Main from "../Main";`. Off: the project provides
+   * Main some other way (e.g. through the file header), or doesn't use image nodes.
+   */
+  importMain: boolean;
 }
 
 export const FOLDER_SETTINGS_FILE = "dialog-tool.json";
 export const DEFAULT_IMAGE_TYPE = "Main.AssetImage";
-export const defaultFolderSettings = (): FolderSettings => ({ imageType: DEFAULT_IMAGE_TYPE });
+export const defaultFolderSettings = (): FolderSettings => ({ imageType: DEFAULT_IMAGE_TYPE, importMain: true });
 
 /** Folder settings from a parsed settings file; missing or invalid values fall back to the defaults. */
 export function folderSettingsFrom(raw: unknown): FolderSettings {
   const r = (raw ?? {}) as Partial<FolderSettings>;
   const imageType = typeof r.imageType === "string" && r.imageType.trim() ? r.imageType.trim() : DEFAULT_IMAGE_TYPE;
-  return { imageType };
+  return { imageType, importMain: r.importMain !== false };
 }
 
 /** The shared type definitions, written to the root of the opened folder. */
@@ -147,8 +152,15 @@ export function describeNode(n: DNode): string {
 
 /**
  * `others`: the other dialogues in the folder, when there is one. Gotos into other files are checked against it.
+ * `folderSettings`: the open folder's settings (the defaults without one).
  */
-export function validate(settings: ProjectSettings, nodes: DNode[], edges: DEdge[], others?: DialogueIndex): Problem[] {
+export function validate(
+  settings: ProjectSettings,
+  nodes: DNode[],
+  edges: DEdge[],
+  others?: DialogueIndex,
+  folderSettings: FolderSettings = defaultFolderSettings(),
+): Problem[] {
   const problems: Problem[] = [];
   if (nodes.length === 0) {
     problems.push({ level: "error", message: "The dialogue has no nodes." });
@@ -157,6 +169,17 @@ export function validate(settings: ProjectSettings, nodes: DNode[], edges: DEdge
 
   const start = nodes.find((n) => n.id === settings.startNodeId);
   if (!start) problems.push({ level: "error", message: "No first node is set." });
+
+  // Image nodes return Main.<name>: without the Main import, the header has to bring Main into scope.
+  const firstImage = nodes.find((n) => n.data.kind === "image");
+  if (!folderSettings.importMain && firstImage && !/\bMain\b/.test(settings.header)) {
+    problems.push({
+      level: "warning",
+      message:
+        "Image nodes return Main.<name>, but the folder settings turn off the Main import. Import Main in the file header.",
+      nodeId: firstImage.id,
+    });
+  }
 
   const constName = toIdentifier(settings.name);
   const labelOwners = new Map<string, string>();
@@ -353,7 +376,7 @@ export interface Dialogue {
 }
 
 /** The contents of Definitions.ts, which sits in the root of the dialogue folder (next to which Main lives). */
-export function generateDefinitions(folderSettings: FolderSettings = defaultFolderSettings()): string {
+export function generateDefinitions(folderSettings: Pick<FolderSettings, "imageType"> = defaultFolderSettings()): string {
   const imageType = folderSettings.imageType.trim() || DEFAULT_IMAGE_TYPE;
   return [
     // Only the image type can refer to Main; an unused import would fail projects built with noUnusedLocals.
@@ -364,17 +387,23 @@ export function generateDefinitions(folderSettings: FolderSettings = defaultFold
   ].join("\n");
 }
 
-/**
- * `folder`: the sub-folder of the dialogue folder the file is saved in ("" = the folder itself, "npcs/town" =
- * two levels down). Imports of Main, Definitions and other dialogues are relative to it.
- * `others`: the other dialogues in the folder; a goto that starts one returns its exported const.
- */
+export interface GenerateOptions {
+  /**
+   * The sub-folder of the dialogue folder the file is saved in ("" = the folder itself, "npcs/town" = two
+   * levels down). Imports of Main, Definitions and other dialogues are relative to it.
+   */
+  folder?: string;
+  /** The other dialogues in the folder; a goto that starts one returns its exported const. */
+  others?: DialogueIndex;
+  /** The open folder's settings (the defaults without one). */
+  folderSettings?: FolderSettings;
+}
+
 export function generate(
   settings: ProjectSettings,
   nodes: DNode[],
   edges: DEdge[],
-  folder = "",
-  others?: DialogueIndex,
+  { folder = "", others, folderSettings = defaultFolderSettings() }: GenerateOptions = {},
 ): string {
   const depth = folderDepth(folder);
   const imports = crossFileImports(settings, nodes);
@@ -473,7 +502,7 @@ export function generate(
   const first = nodes.find((n) => n.id === settings.startNodeId);
   const constName = toIdentifier(settings.name);
   const out: string[] = [
-    mainImport(depth),
+    ...(folderSettings.importMain ? [mainImport(depth)] : []),
     definitionsImport(depth),
     ...[...imports].map(([file, ns]) => `import * as ${ns} from ${JSON.stringify(relativeModule(folder, file))};`),
     "",

@@ -210,8 +210,8 @@ describe("generate", () => {
     const code = generate(settings, nodes, edges);
     expect(code).toContain('import type { Dialogue } from "./Definitions";');
     expect(code).not.toContain("interface Dialogue");
-    expect(generate(settings, nodes, edges, "sub0")).toContain('import type { Dialogue } from "../Definitions";');
-    expect(generate(settings, nodes, edges, "sub0/sub1/sub2")).toContain('import type { Dialogue } from "../../../Definitions";');
+    expect(generate(settings, nodes, edges, { folder: "sub0" })).toContain('import type { Dialogue } from "../Definitions";');
+    expect(generate(settings, nodes, edges, { folder: "sub0/sub1/sub2" })).toContain('import type { Dialogue } from "../../../Definitions";');
   });
 
   it("generates a Definitions.ts that type-checks on its own", () => {
@@ -245,18 +245,38 @@ describe("generate", () => {
   });
 
   it("reads folder settings, falling back to the defaults", () => {
-    expect(folderSettingsFrom({ imageType: "  Main.Sprite " })).toEqual({ imageType: "Main.Sprite" });
-    expect(folderSettingsFrom({ imageType: "" })).toEqual({ imageType: "Main.AssetImage" });
-    expect(folderSettingsFrom({ imageType: 3 })).toEqual({ imageType: "Main.AssetImage" });
-    expect(folderSettingsFrom(null)).toEqual({ imageType: "Main.AssetImage" });
+    const defaults = { imageType: "Main.AssetImage", importMain: true };
+    expect(folderSettingsFrom({ imageType: "  Main.Sprite " })).toEqual({ ...defaults, imageType: "Main.Sprite" });
+    expect(folderSettingsFrom({ imageType: "" })).toEqual(defaults);
+    expect(folderSettingsFrom({ imageType: 3 })).toEqual(defaults);
+    expect(folderSettingsFrom(null)).toEqual(defaults);
+    expect(folderSettingsFrom({ importMain: false })).toEqual({ ...defaults, importMain: false });
+    expect(folderSettingsFrom({ importMain: "no" })).toEqual(defaults); // only an explicit false turns it off
+  });
+
+  it("can leave the Main import out of dialogue exports", () => {
+    const off = { imageType: "Main.AssetImage", importMain: false };
+    const code = generate(settings, nodes, edges, { folderSettings: off });
+    expect(code).not.toContain("import * as Main");
+    expect(code.startsWith('import type { Dialogue } from "./Definitions";\n')).toBe(true);
+    // The sample has an image node (Main.MerchantSmiling): without Main in scope, that's a warning...
+    const messages = (header: string) =>
+      validate({ ...settings, header }, nodes, edges, undefined, off).map((p) => p.message);
+    expect(messages("")).toEqual([expect.stringContaining("turn off the Main import")]);
+    // ...unless the header brings it in, and then the export compiles.
+    const header = 'import * as Main from "../Main";';
+    expect(messages(header)).toEqual([]);
+    expect(typecheck(TARGET_PROJECT + "\n" + generate({ ...settings, header }, nodes, edges, { folderSettings: off }))).toBe("");
+    // With the import on (the default), nothing changes and there's no warning.
+    expect(validate(settings, nodes, edges)).toEqual([]);
   });
 
   it("adds a ../ to the Main import for every sub-folder level", () => {
     expect(generate(settings, nodes, edges)).toMatch(/^import \* as Main from "\.\.\/Main";\n/);
-    expect(generate(settings, nodes, edges, "")).toMatch(/^import \* as Main from "\.\.\/Main";\n/);
-    expect(generate(settings, nodes, edges, "sub0")).toMatch(/^import \* as Main from "\.\.\/\.\.\/Main";\n/);
-    expect(generate(settings, nodes, edges, "sub0/sub1/sub2")).toMatch(/^import \* as Main from "(\.\.\/){4}Main";\n/);
-    const nested = TARGET_PROJECT + "\n" + generate(settings, nodes, edges, "sub0/sub1");
+    expect(generate(settings, nodes, edges, { folder: "" })).toMatch(/^import \* as Main from "\.\.\/Main";\n/);
+    expect(generate(settings, nodes, edges, { folder: "sub0" })).toMatch(/^import \* as Main from "\.\.\/\.\.\/Main";\n/);
+    expect(generate(settings, nodes, edges, { folder: "sub0/sub1/sub2" })).toMatch(/^import \* as Main from "(\.\.\/){4}Main";\n/);
+    const nested = TARGET_PROJECT + "\n" + generate(settings, nodes, edges, { folder: "sub0/sub1" });
     expect(typecheck(nested, MAIN_MODULE, 2)).toBe("");
     expect(typecheck(nested, MAIN_MODULE, 1)).toContain("Cannot find module '../../../Main'");
   });
@@ -322,8 +342,8 @@ describe("gotos into other dialogues", () => {
     nodes: [node(ids.bLabel, "label", "BStart"), node(ids.bText, "text", ""), node(ids.bGoto, "goto", "AStart", "Dialogue_A.dialog.json")],
     edges: [edge(ids.bLabel, ids.bText), edge(ids.bText, ids.bGoto)],
   };
-  const codeA = generate(a.settings, a.nodes, a.edges, "");
-  const codeB = generate(b.settings, b.nodes, b.edges, "npcs");
+  const codeA = generate(a.settings, a.nodes, a.edges, { folder: "" });
+  const codeB = generate(b.settings, b.nodes, b.edges, { folder: "npcs" });
   // C starts B from its first node: a goto with a dialogue but no label.
   const c = {
     settings: settingsFor("Dialogue C", ids.aLabel),
@@ -332,7 +352,7 @@ describe("gotos into other dialogues", () => {
   };
   // What the folder knows about B: it's exported as `dialogueB` (from its name, "Dialogue B").
   const folderIndex = new Map([["npcs/B.dialog.json", { constName: "dialogueB", labels: ["BStart"] }]]);
-  const codeC = generate(c.settings, c.nodes, c.edges, "", folderIndex);
+  const codeC = generate(c.settings, c.nodes, c.edges, { folder: "", others: folderIndex });
 
   it("can jump to another dialogue without a label", () => {
     expect(codeC).toContain('import * as B from "./npcs/B";');
@@ -342,7 +362,7 @@ describe("gotos into other dialogues", () => {
     expect(validate(c.settings, c.nodes, c.edges, new Map()).map((p) => p.message)).toEqual([
       expect.stringContaining("its exported name is unknown"),
     ]);
-    expect(generate(c.settings, c.nodes, c.edges, "")).toContain("// TODO: npcs/B.dialog.json not found");
+    expect(generate(c.settings, c.nodes, c.edges, { folder: "" })).toContain("// TODO: npcs/B.dialog.json not found");
     // Without a dialogue, a goto still needs a label.
     const local = [node(ids.aLabel, "label", "CStart"), node(ids.aGoto, "goto", "")];
     expect(validate(c.settings, local, c.edges).map((p) => p.message)).toEqual([

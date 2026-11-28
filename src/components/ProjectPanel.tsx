@@ -9,7 +9,14 @@ interface Props {
   onChange: (patch: Partial<ProjectSettings>) => void;
   onSelectNode: (id: string) => void;
   /** Where the dialogue is saved, when working in a folder. */
-  location: { root: string; folder: string; folders: string[]; onChange: (folder: string) => void } | null;
+  location: {
+    root: string;
+    folder: string;
+    folders: string[];
+    /** Whether exports import Main (a folder setting). */
+    importMain: boolean;
+    onChange: (folder: string) => void;
+  } | null;
 }
 
 export default function ProjectPanel({ settings, problems, onChange, onSelectNode, location }: Props) {
@@ -40,7 +47,11 @@ export default function ProjectPanel({ settings, problems, onChange, onSelectNod
           </select>
           <small className="muted">
             Choose another folder to move the dialogue there when you save. From there it imports{" "}
-            <code>{mainImport(depthOf(location.folder))}</code> and{" "}
+            {location.importMain && (
+              <>
+                <code>{mainImport(depthOf(location.folder))}</code> and{" "}
+              </>
+            )}
             <code>{definitionsImport(depthOf(location.folder))}</code>
           </small>
         </label>

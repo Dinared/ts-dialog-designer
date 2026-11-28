@@ -70,7 +70,7 @@ Branch conditions are meant to be evaluated in order: the first one that returns
 - **Name** sets the file name and the exported const (`Merchant intro` → `Merchant_intro.ts`, `export const merchantIntro`).
 - **File header** is emitted verbatim near the top of the file. Put any other imports your content needs here.
 
-Every exported file starts with `import * as Main from "../Main";`, with one more `../` for every sub-folder level below the opened folder (`npcs/merchant/X.ts` imports `"../../../Main"`). So `Main` sits next to the opened dialogue folder. `Main` lives in the project the file is used in (not in this tool) and must export the images that image nodes name, and the image type if it comes from `Main` (`AssetImage` by default, see [Folder settings](#folder-settings)). The label name `Main` is reserved because of this import.
+Every exported file starts with `import * as Main from "../Main";` (unless turned off in the [folder settings](#folder-settings)), with one more `../` for every sub-folder level below the opened folder (`npcs/merchant/X.ts` imports `"../../../Main"`). So `Main` sits next to the opened dialogue folder. `Main` lives in the project the file is used in (not in this tool) and must export the images that image nodes name, and the image type if it comes from `Main` (`AssetImage` by default, see [Folder settings](#folder-settings)). The label name `Main` is reserved because of this import.
 
 The `Dialogue` / `DialogueNode` types live in one shared `Definitions.ts` in the root of the opened folder. It imports `"../Main"` for the image type. Every exported file imports `Dialogue` from it, so `Dialogue` is also a reserved label name: `X.ts` in the root imports `"./Definitions"`, and `npcs/merchant/X.ts` imports `"../../Definitions"`. In browsers without folder access, download it from the TypeScript tab and put it next to your exported files.
 
@@ -79,6 +79,7 @@ The `Dialogue` / `DialogueNode` types live in one shared `Definitions.ts` in the
 **⚙ Folder settings**, at the bottom of the left panel, holds settings for every dialogue in the opened folder. They're saved in `dialog-tool.json` at the folder's root, and saving them rewrites `Definitions.ts` right away.
 
 - **Image type**: the type image nodes return, e.g. `Main.Sprite` or `string` (default `Main.AssetImage`). The images that `Main` exports have to match it. If the type doesn't refer to `Main`, `Definitions.ts` doesn't import `Main` at all.
+- **Import Main** (on by default): adds `import * as Main from "../Main";` to every exported dialogue. Turn it off if your project provides `Main` some other way. Image nodes still return `Main.<name>`, so a dialogue with image nodes then needs to import `Main` in its File header; it gets a warning otherwise. Each dialogue's `.ts` picks up the change the next time it's saved. This setting doesn't affect `Definitions.ts`, which follows the image type.
 
 The exported files expect to find `Main.ts` at `../Main` from the opened folder, i.e. next to that folder, wherever the exports end up. Files in sub-folders reach the same file with more `../`, and so does `Definitions.ts`. Image nodes return `Main.<name>` and the default image type is `Main.AssetImage`, so `Main.ts` re-exports the image type and every image, e.g.:
 

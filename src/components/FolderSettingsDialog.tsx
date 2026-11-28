@@ -13,6 +13,7 @@ interface Props {
 /** Settings for the whole open folder, kept in its dialog-tool.json. */
 export default function FolderSettingsDialog({ folderName, settings, onSave, onClose }: Props) {
   const [imageType, setImageType] = useState(settings.imageType);
+  const [importMain, setImportMain] = useState(settings.importMain);
   const [saving, setSaving] = useState(false);
   const first = useRef<HTMLInputElement>(null);
 
@@ -25,13 +26,13 @@ export default function FolderSettingsDialog({ folderName, settings, onSave, onC
   }, [onClose]);
 
   const shownType = imageType.trim() || DEFAULT_IMAGE_TYPE;
-  const changed = shownType !== settings.imageType;
+  const changed = shownType !== settings.imageType || importMain !== settings.importMain;
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!changed) return onClose();
     setSaving(true);
-    const ok = await onSave({ imageType: shownType });
+    const ok = await onSave({ imageType: shownType, importMain });
     setSaving(false);
     if (ok) onClose();
   };
@@ -72,6 +73,28 @@ export default function FolderSettingsDialog({ folderName, settings, onSave, onC
 
         <div className="field">
           <span>The Main module</span>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={importMain}
+              onChange={(e) => setImportMain(e.target.checked)}
+            />
+            Add{" "}
+            <code>
+              <Highlighted code={'import * as Main from "../Main";'} />
+            </code>{" "}
+            to every exported dialogue
+          </label>
+          {!importMain && (
+            <small className="muted">
+              Dialogue exports won't import <code>Main</code>. Image nodes still return <code>Main.&lt;name&gt;</code>,
+              so a dialogue that has them must bring <code>Main</code> in through its file header (it gets a warning
+              otherwise). {DEFINITIONS_FILE} imports <code>Main</code> only if the image type above uses it.
+            </small>
+          )}
+          {importMain !== settings.importMain && (
+            <small className="muted">Each dialogue's .ts picks this up the next time that dialogue is saved.</small>
+          )}
           <p className="hint">
             The exported files import <code>Main</code> from <code>../Main</code>: they expect a <code>Main.ts</code> next to
             the <strong>{folderName}</strong> folder (in its parent folder) wherever the exports end up. Files in

@@ -436,13 +436,13 @@ export default function App() {
   }, [dir, dialogueIndex, currentFile]);
 
   const problems = useMemo(
-    () => validate(settings, nodes, edges, otherDialogues),
-    [settings, nodes, edges, otherDialogues],
+    () => validate(settings, nodes, edges, otherDialogues, folderSettings),
+    [settings, nodes, edges, otherDialogues, folderSettings],
   );
   const errors = problems.filter((p) => p.level === "error");
   const code = useMemo(
-    () => (tab === "code" ? generate(settings, nodes, edges, folder, otherDialogues) : ""),
-    [tab, settings, nodes, edges, folder, otherDialogues],
+    () => (tab === "code" ? generate(settings, nodes, edges, { folder, others: otherDialogues, folderSettings }) : ""),
+    [tab, settings, nodes, edges, folder, otherDialogues, folderSettings],
   );
 
   const patchSettings = (patch: Partial<ProjectSettings>) => setSettings((s) => ({ ...s, ...patch }));
@@ -655,7 +655,7 @@ export default function App() {
       await writeText(dir, target, json);
       let definitions: "created" | "updated" | null = null;
       if (errors.length === 0) {
-        await writeText(dir, tsNameForJson(target), generate(settings, nodes, edges, folder, otherDialogues));
+        await writeText(dir, tsNameForJson(target), generate(settings, nodes, edges, { folder, others: otherDialogues, folderSettings }));
         definitions = await ensureDefinitions(dir);
       }
       if (currentFile && currentFile !== target) {
@@ -938,7 +938,11 @@ export default function App() {
                 problems={problems}
                 onChange={patchSettings}
                 onSelectNode={focusNode}
-                location={dir ? { root: dir.name, folder, folders, onChange: setFolder } : null}
+                location={
+                  dir
+                    ? { root: dir.name, folder, folders, importMain: folderSettings.importMain, onChange: setFolder }
+                    : null
+                }
               />
             )}
             {tab === "code" && (
