@@ -13,7 +13,7 @@ interface Props {
    * Undefined without a folder, where gotos can only name labels.
    */
   otherDialogues?: DialogueIndex;
-  /** For a goto whose label is in this dialogue: selects and shows that label node. */
+  /** For a goto whose target can be reached: shows it (in this dialogue, or by opening the other one). */
   onJumpToLabel?: () => void;
   onChange: (patch: Partial<DialogueNodeData>) => void;
   onSetStart: () => void;
@@ -152,13 +152,17 @@ export default function Inspector({
             />
             {kind === "goto" && onJumpToLabel && (
               <button
-                title="Select the label node and show it on the canvas"
+                title={
+                  node.data.file
+                    ? `Open ${node.data.file} and show the ${startsDialogue ? "first node" : "label"}`
+                    : "Select the label node and show it on the canvas"
+                }
                 onClick={(e) => {
                   e.preventDefault(); // inside a <label>: don't refocus the input
                   onJumpToLabel();
                 }}
               >
-                Go to label
+                {startsDialogue ? "Go to start" : "Go to label"}
               </button>
             )}
           </div>

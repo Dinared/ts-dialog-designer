@@ -192,15 +192,24 @@ export default function App() {
   const fileInput = useRef<HTMLInputElement>(null);
   const rf = useReactFlow<DNode, DEdge>();
 
-  // Fit the whole graph into view once every node has been measured (on load and on Open).
+  // Once every node has been measured (on load and on Open), fit the whole graph into view, or, after a goto
+  // jumped into this dialogue, center on the node it jumped to.
   const [pendingFit, setPendingFit] = useState(true);
+  const [pendingCenter, setPendingCenter] = useState<string | null>(null);
   const nodesInitialized = useNodesInitialized();
   useEffect(() => {
-    if (pendingFit && nodesInitialized) {
+    if (!pendingFit || !nodesInitialized) return;
+    const target = pendingCenter ? rf.getNode(pendingCenter) : undefined;
+    if (target) {
+      const w = target.measured?.width ?? 0;
+      const h = target.measured?.height ?? 0;
+      rf.setCenter(target.position.x + w / 2, target.position.y + h / 2, { zoom: 1.1 });
+    } else {
       rf.fitView({ padding: "60px", maxZoom: 1 });
-      setPendingFit(false);
     }
-  }, [pendingFit, nodesInitialized, rf]);
+    setPendingFit(false);
+    setPendingCenter(null);
+  }, [pendingFit, pendingCenter, nodesInitialized, rf]);
 
   // The project as it would be saved, and the last version known to be on disk.
   const snapshot = useMemo(() => snapshotOf({ settings, nodes, edges }), [settings, nodes, edges]);
@@ -336,10 +345,23 @@ export default function App() {
     setPendingFit(true);
   };
 
-  const openFile = async (path: string) => {
+  /**
+   * Opens a dialogue of the folder. `jumpTo`: a goto led here, so select and show its target, the label with
+   * that name or, for `null`, the dialogue's first node.
+   */
+  const openFile = async (path: string, jumpTo?: { label: string | null }) => {
     if (!dir || path === currentFile || !confirmDiscard()) return;
     try {
       const loaded = deserialize(JSON.parse(await readText(dir, path)));
+      if (jumpTo) {
+        const target = jumpTo.label
+          ? loaded.nodes.find((n) => n.data.kind === "label" && n.data.content.trim() === jumpTo.label)?.id
+          : loaded.settings.startNodeId;
+        if (target) {
+          loaded.nodes = loaded.nodes.map((n) => (n.id === target ? { ...n, selected: true } : n));
+          setPendingCenter(target);
+        }
+      }
       loadProject(loaded);
       setCurrentFile(path);
       setFolder(dirOf(path));
@@ -505,10 +527,30 @@ export default function App() {
   }, [labelKey]);
   const focusNodeRef = useRef(focusNode);
   focusNodeRef.current = focusNode;
-  const gotoContext = useMemo(
-    () => ({ labels: labelIds, jumpTo: (id: string) => focusNodeRef.current(id) }),
-    [labelIds],
+  const openFileRef = useRef(openFile);
+  openFileRef.current = openFile;
+
+  /**
+   * How a goto jumps to its target, or undefined if it can't: a label of this dialogue is selected on the
+   * canvas; another dialogue of the folder is opened at the label (or, with none, its first node). A label
+   * that isn't there, or a dialogue that isn't in the open folder, can't be jumped to.
+   */
+  const gotoJump = useCallback(
+    (data: DialogueNodeData): (() => void) | undefined => {
+      if (data.kind !== "goto") return undefined;
+      const name = data.content.trim();
+      if (!data.file) {
+        const id = labelIds.get(name);
+        return id ? () => focusNodeRef.current(id) : undefined;
+      }
+      const target = otherDialogues?.get(data.file);
+      if (!target || (name && !target.labels.includes(name))) return undefined;
+      const file = data.file;
+      return () => void openFileRef.current(file, { label: name || null });
+    },
+    [labelIds, otherDialogues],
   );
+  const gotoContext = useMemo(() => ({ jumpFor: gotoJump }), [gotoJump]);
 
   /** Starts a new, unsaved dialogue that will be saved into `inFolder` (by default the current one). */
   const newProject = (inFolder: string = folder) => {
@@ -780,11 +822,7 @@ export default function App() {
                 isStart={settings.startNodeId === selectedNode.id}
                 labelNames={[...labelIds.keys()]}
                 otherDialogues={otherDialogues}
-                onJumpToLabel={(() => {
-                  const { kind, content, file } = selectedNode.data;
-                  const target = kind === "goto" && !file ? labelIds.get(content.trim()) : undefined;
-                  return target ? () => focusNode(target) : undefined;
-                })()}
+                onJumpToLabel={gotoJump(selectedNode.data)}
                 onChange={(patch) => updateNode(selectedNode.id, patch)}
                 onSetStart={() => patchSettings({ startNodeId: selectedNode.id })}
                 onDelete={() => deleteNode(selectedNode.id)}

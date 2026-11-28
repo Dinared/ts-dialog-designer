@@ -4,10 +4,9 @@ import { FALLBACK_HANDLE, KINDS, NEXT_HANDLE, type DNode } from "../types";
 
 export const StartNodeContext = createContext<string | null>(null);
 
-/** Lets goto nodes jump to their label: the open dialogue's label names (to node ids), and the jump itself. */
-export const GotoContext = createContext<{ labels: Map<string, string>; jumpTo: (nodeId: string) => void }>({
-  labels: new Map(),
-  jumpTo: () => {},
+/** Lets goto nodes jump to their target: how a goto with this data jumps, or undefined if it can't. */
+export const GotoContext = createContext<{ jumpFor: (data: DNode["data"]) => (() => void) | undefined }>({
+  jumpFor: () => undefined,
 });
 
 function preview(text: string, fallback: string) {
@@ -18,8 +17,7 @@ function preview(text: string, fallback: string) {
 function DialogueNodeView({ id, data, selected }: NodeProps<DNode>) {
   const startId = useContext(StartNodeContext);
   const goto = useContext(GotoContext);
-  // Only a goto within this dialogue can jump on the canvas.
-  const gotoTarget = data.kind === "goto" && !data.file ? goto.labels.get(data.content.trim()) : undefined;
+  const jump = goto.jumpFor(data);
   const updateInternals = useUpdateNodeInternals();
   const handleIds = data.items.map((i) => i.id).join(",");
 
@@ -70,16 +68,16 @@ function DialogueNodeView({ id, data, selected }: NodeProps<DNode>) {
           <span className="goto">
             → {data.content.trim() || <span className="muted">{data.file ? "(start)" : "(no label)"}</span>}
           </span>
-          {gotoTarget && (
+          {jump && (
             <button
               className="goto-jump nodrag"
-              title="Jump to the label"
+              title={data.file ? `Open ${data.file} at the ${data.content.trim() ? "label" : "first node"}` : "Jump to the label"}
               onClick={(e) => {
                 e.stopPropagation();
-                goto.jumpTo(gotoTarget);
+                jump();
               }}
             >
-              Go to label ↗
+              {data.file && !data.content.trim() ? "Go to start ↗" : "Go to label ↗"}
             </button>
           )}
         </div>
