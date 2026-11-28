@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { identifierProblem } from "../codegen";
 import { uid } from "../project";
 import { KINDS, isMulti, type DNode, type DialogueNodeData, type NodeItem } from "../types";
@@ -22,7 +23,37 @@ const HINTS: Record<DialogueNodeData["kind"], string> = {
   goto: "Jumps to a label by name. The label may live in another file, as long as its const is in scope there (e.g. imported in the file header).",
 };
 
-export default function Inspector({ node, isStart, labelNames, onChange, onSetStart, onDelete }: Props) {
+export default function Inspector({
+  node,
+  isStart,
+  labelNames,
+  onChange,
+  onSetStart,
+  onDelete,
+}: Props) {
+  const panel = useRef<HTMLDivElement>(null);
+
+  // This panel is keyed by node, so it mounts whenever a node gets selected (clicked or just created): put the
+  // keyboard in its content, the first text field (a label/goto name, the body, or the first branch/choice).
+  // Deferred, so it lands after the click that selected the node has finished moving focus to the canvas.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      const field = panel.current?.querySelector<HTMLInputElement | HTMLTextAreaElement>("input, textarea");
+      if (!field) return;
+      field.focus({ preventScroll: true });
+      const end = field.value.length;
+      field.setSelectionRange(end, end);
+    }, 0);
+    return () => clearTimeout(t);
+  }, []);
+
+  // Esc hands the keyboard back to the canvas, so Delete / Backspace delete the node again.
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape" && (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) {
+      e.target.blur();
+    }
+  };
+
   const { kind, content, items } = node.data;
   const meta = KINDS[kind];
   const codeish = kind !== "text" && kind !== "choice";
@@ -39,7 +70,7 @@ export default function Inspector({ node, isStart, labelNames, onChange, onSetSt
   };
 
   return (
-    <div className="panel">
+    <div className="panel" ref={panel} onKeyDown={onKeyDown}>
       <div className="panel-title">
         <span className="kind-dot" style={{ background: meta.color }} />
         {meta.label} node

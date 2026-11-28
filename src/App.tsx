@@ -339,7 +339,7 @@ export default function App() {
     [setEdges],
   );
 
-  /** Adds a node and selects it; the first node of an empty dialogue becomes its first node. */
+  /** Adds a node and selects it (which focuses its content in the Node tab); the first node of an empty dialogue becomes its first node. */
   const insertNode = (node: DNode) => {
     setNodes((ns) => [...ns.map((n) => ({ ...n, selected: false })), { ...node, selected: true }]);
     if (!settings.startNodeId || !nodes.some((n) => n.id === settings.startNodeId)) {
