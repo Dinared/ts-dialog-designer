@@ -1,6 +1,7 @@
 import { definitionsImport, fileNameFor, mainImport, toIdentifier } from "../codegen";
 import { depthOf, joinPath, jsonNameFor, tsNameForJson } from "../folder";
 import type { Problem, ProjectSettings } from "../types";
+import { CodeEditor } from "./Code";
 
 interface Props {
   settings: ProjectSettings;
@@ -47,11 +48,11 @@ export default function ProjectPanel({ settings, problems, onChange, onSelectNod
 
       <label className="field">
         <span>File header</span>
-        <textarea
+        <CodeEditor
           className="code"
           rows={6}
           value={settings.header}
-          spellCheck={false}
+          placeholder={'import { quest } from "../Quests";'}
           onChange={(e) => onChange({ header: e.target.value })}
         />
         <small className="muted">Emitted at the top of the file, after the Main and Definitions imports. Put any other imports your content needs here.</small>
