@@ -1,0 +1,17 @@
+[package]
+name = "dialog-tool"
+version = "0.1.0"
+edition = "2021"
+description = "Runs the Dialog Tool editor: serves the built web app on localhost and opens it in the browser."
+publish = false
+
+# No dependencies on purpose: the launcher only uses the standard library, so it builds offline and the
+# resulting executable needs nothing else installed.
+[dependencies]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

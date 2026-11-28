@@ -9,6 +9,28 @@ npm test         # codegen tests (they also type-check the generated output with
 npm run build
 ```
 
+## Distributable
+
+`npm run dist` builds a single executable per platform into `out/`:
+
+| File | Runs on |
+|---|---|
+| `out/dialog-tool-linux-x64` | Linux x64 |
+| `out/dialog-tool-windows-x64.exe` | Windows x64 |
+
+Each is about 1 MB and needs nothing installed. Running it starts a small local server with the editor built in, on `http://127.0.0.1:47615` (or the next free port up to 47624). It then opens the editor as an app window in Chrome, Edge or Brave, or in the default browser if none of those is found. Folder access needs a Chromium-based browser, so the editor falls back to file downloads in others.
+
+- Running it again while it's running just opens another window.
+- It stops by itself about 2½ minutes after the last editor window is closed. On Windows there's no console window; on Linux, started from a terminal, it also stops on Ctrl+C.
+- The port stays the same between runs, so the browser keeps the autosaved dialogue and the remembered folder.
+
+`npm run dist -- linux` or `npm run dist -- windows` builds just one of them. Building needs:
+
+- a Rust toolchain: `rustup default stable`;
+- for Windows, cross-compiled from Linux: `rustup target add x86_64-pc-windows-gnu` and the MinGW-w64 linker (Arch: `sudo pacman -S mingw-w64-gcc`, Debian/Ubuntu: `sudo apt install gcc-mingw-w64-x86-64`).
+
+The launcher is `launcher/`, a Rust program that only uses the standard library. Its build script embeds `dist/` (the output of `npm run build`) into the executable.
+
 ## Using it
 
 - **Add nodes** with the toolbar buttons. A new node is selected right away. Selecting a node, new or clicked, opens it in the **Node** tab with the keyboard in its content (for Branching and Choices, the first entry), so you can start typing. Node ids are UUIDs generated for you. The canvas shows the first 8 characters of each one.
@@ -110,4 +132,5 @@ export const merchantIntro: Dialogue = {
 - `src/App.tsx`: the editor shell (React Flow canvas, toolbar, sidebar).
 - `src/highlight.ts`: a small TypeScript tokenizer for syntax highlighting (`src/components/Code.tsx` renders it, and also provides the highlighted editor used for scripts and conditions).
 - `src/folder.ts`: reading and writing the opened folder and its sub-folders (File System Access API).
+- `launcher/`: the Rust launcher of the distributable (see [Distributable](#distributable)); `scripts/dist.mjs` builds it.
 - `src/components/`: the canvas node, the node inspector, the dialogue settings panel, and the file tree.

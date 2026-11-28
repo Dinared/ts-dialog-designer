@@ -12,3 +12,18 @@ createRoot(document.getElementById("root")!).render(
     </ReactFlowProvider>
   </StrictMode>,
 );
+
+// When the packaged launcher serves the editor (see launcher/), tell it the editor is still open: it exits a
+// while after the last window stops pinging. Anywhere else (npm run dev / preview) the ping isn't answered
+// with the launcher's reply, and nothing more happens.
+const PING = "/__dialog-tool/ping";
+async function keepLauncherAlive() {
+  try {
+    const res = await fetch(PING, { cache: "no-store" });
+    if (!res.ok || (await res.text()) !== "dialog-tool") return;
+    setInterval(() => fetch(PING, { cache: "no-store" }).catch(() => {}), 20_000);
+  } catch {
+    /* not served by the launcher */
+  }
+}
+if (import.meta.env.PROD) keepLauncherAlive();
