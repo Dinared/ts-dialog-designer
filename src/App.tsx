@@ -12,12 +12,14 @@ import {
   useReactFlow,
   type Connection,
   type DefaultEdgeOptions,
+  type FinalConnectionState,
   type NodeTypes,
 } from "@xyflow/react";
 import DialogueNode, { StartNodeContext } from "./components/DialogueNode";
 import Inspector from "./components/Inspector";
 import ProjectPanel from "./components/ProjectPanel";
 import FileTree from "./components/FileTree";
+import NodeTypeMenu from "./components/NodeTypeMenu";
 import { DEFINITIONS_FILE, fileNameFor, generate, generateDefinitions, validate } from "./codegen";
 import { defaultSettings, deserialize, makeNode, sampleProject, serialize, uid } from "./project";
 import {
@@ -100,6 +102,22 @@ function download(fileName: string, text: string, mime: string) {
 }
 
 type Tab = "node" | "project" | "code";
+
+/** A connection that was dropped on empty canvas, waiting for a node type to be picked. */
+interface PendingDrop {
+  /** Where it was dropped, in screen and in flow coordinates. */
+  screen: { x: number; y: number };
+  flow: { x: number; y: number };
+  nodeId: string;
+  /** The handle the drag started from: a node's output ("source") or its input ("target"). */
+  handleId: string | null;
+  handleType: "source" | "target";
+}
+
+/** Canvas node width (see .dnode) and where its handles sit, for placing a node under the cursor. */
+const NODE_WIDTH = 230;
+const INPUT_HANDLE_Y = 16;
+const OUTPUT_HANDLE_Y = 45;
 type Status = { text: string; level: "info" | "warning" | "error" };
 
 export default function App() {
@@ -321,6 +339,14 @@ export default function App() {
     [setEdges],
   );
 
+  /** Adds a node and selects it; the first node of an empty dialogue becomes its first node. */
+  const insertNode = (node: DNode) => {
+    setNodes((ns) => [...ns.map((n) => ({ ...n, selected: false })), { ...node, selected: true }]);
+    if (!settings.startNodeId || !nodes.some((n) => n.id === settings.startNodeId)) {
+      patchSettings({ startNodeId: node.id });
+    }
+  };
+
   const addNode = (kind: NodeKind) => {
     const el = document.querySelector(".canvas");
     const rect = el?.getBoundingClientRect();
@@ -328,10 +354,49 @@ export default function App() {
       ? rf.screenToFlowPosition({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 })
       : { x: 0, y: 0 };
     const jitter = () => (Math.random() - 0.5) * 60;
-    const node = makeNode(kind, { x: center.x - 110 + jitter(), y: center.y - 40 + jitter() });
-    setNodes((ns) => [...ns.map((n) => ({ ...n, selected: false })), { ...node, selected: true }]);
-    if (!settings.startNodeId || !nodes.some((n) => n.id === settings.startNodeId)) {
-      patchSettings({ startNodeId: node.id });
+    insertNode(makeNode(kind, { x: center.x - 110 + jitter(), y: center.y - 40 + jitter() }));
+  };
+
+  // Dropping a connection on empty canvas offers to create a node there, already connected.
+  const [pendingDrop, setPendingDrop] = useState<PendingDrop | null>(null);
+
+  const onConnectEnd = useCallback(
+    (event: MouseEvent | TouchEvent, state: FinalConnectionState) => {
+      if (state.isValid || !state.fromNode || !state.fromHandle) return;
+      const point = "changedTouches" in event ? event.changedTouches[0] : event;
+      if (!point) return;
+      const screen = { x: point.clientX, y: point.clientY };
+      // Only on empty canvas: not on a node, handle, edge or control. (A touch event's target is where the
+      // touch started, so look at what's under the release point instead.)
+      if (!document.elementFromPoint(screen.x, screen.y)?.classList.contains("react-flow__pane")) return;
+      setPendingDrop({
+        screen,
+        flow: rf.screenToFlowPosition(screen),
+        nodeId: state.fromNode.id,
+        handleId: state.fromHandle.id ?? null,
+        handleType: state.fromHandle.type,
+      });
+    },
+    [rf],
+  );
+
+  const closeDropMenu = useCallback(() => setPendingDrop(null), []);
+
+  const createFromDrop = (kind: NodeKind) => {
+    const drop = pendingDrop;
+    setPendingDrop(null);
+    if (!drop) return;
+    if (drop.handleType === "source") {
+      // Dragged from an output: the new node's input sits under the cursor.
+      const node = makeNode(kind, { x: drop.flow.x, y: drop.flow.y - INPUT_HANDLE_Y });
+      insertNode(node);
+      onConnect({ source: drop.nodeId, sourceHandle: drop.handleId, target: node.id, targetHandle: null });
+    } else {
+      // Dragged backwards from an input: the new node's (first) output sits under the cursor and leads to it.
+      const node = makeNode(kind, { x: drop.flow.x - NODE_WIDTH, y: drop.flow.y - OUTPUT_HANDLE_Y });
+      insertNode(node);
+      const handle = node.data.items[0]?.id ?? NEXT_HANDLE;
+      onConnect({ source: node.id, sourceHandle: handle, target: drop.nodeId, targetHandle: null });
     }
   };
 
@@ -556,6 +621,7 @@ export default function App() {
               onNodesChange={onNodesChange}
               onEdgesChange={onEdgesChange}
               onConnect={onConnect}
+              onConnectEnd={onConnectEnd}
               nodeTypes={nodeTypes}
               defaultEdgeOptions={defaultEdgeOptions}
               deleteKeyCode={["Backspace", "Delete"]}
@@ -566,6 +632,16 @@ export default function App() {
               <MiniMap pannable zoomable nodeColor={(n) => KINDS[(n as DNode).data.kind].color} />
             </ReactFlow>
           </StartNodeContext.Provider>
+          {pendingDrop && (
+            <NodeTypeMenu
+              x={pendingDrop.screen.x}
+              y={pendingDrop.screen.y}
+              // A node created behind an input has to lead somewhere, so it needs an output (gotos have none).
+              kinds={(Object.keys(KINDS) as NodeKind[]).filter((k) => pendingDrop.handleType === "source" || k !== "goto")}
+              onPick={createFromDrop}
+              onClose={closeDropMenu}
+            />
+          )}
         </div>
 
         <aside className="sidebar">

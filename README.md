@@ -14,6 +14,7 @@ npm run build
 - **Add nodes** with the toolbar buttons. Click a node to edit it in the **Node** tab. Node ids are UUIDs generated for you. The canvas shows the first 8 characters of each one.
 - **First node**: the first node you add becomes the dialogue's entry point, exported as `firstNode`. Use "Set as first node" in the Node tab to change it.
 - **Connect** a node by dragging from an output handle (the dot on the right) to another node. Each output leads to exactly one node. If you connect an output that's already connected, the new connection replaces the old one. An output with no connection ends the dialogue (`next: null`).
+- **Drop a connection on empty canvas** to create a node there. A menu of node types opens where you released, and the node you pick is created at that spot, already connected. You can drag from an output, or backwards from an input. Backwards, the new node's output (its first one for Branching and Choices) leads to that input, and Goto isn't offered because it has no output. <kbd>Esc</kbd> or a click elsewhere cancels.
 - **Delete** the selected nodes or edges with <kbd>Delete</kbd>/<kbd>Backspace</kbd>.
 - The **Dialogue** tab holds the export settings and lists any problems. Click a problem to jump to its node.
 - The **TypeScript** tab shows a live preview of the export.

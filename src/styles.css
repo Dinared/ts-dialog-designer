@@ -245,3 +245,32 @@ select:focus { outline: none; border-color: var(--accent); }
 .files .tree-actions { display: flex; gap: 2px; visibility: hidden; }
 .files .tree-row:hover .tree-actions, .files .files-head .tree-actions { visibility: visible; }
 .files .tree-actions button { padding: 0 5px; font-size: 11px; line-height: 18px; }
+
+/* ---- Node type menu (connection dropped on empty canvas) ---- */
+
+.node-menu-backdrop { position: fixed; inset: 0; z-index: 1000; }
+.node-menu {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 150px;
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+}
+.node-menu-title { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; padding: 2px 6px 4px; }
+.node-menu button {
+  font: inherit;
+  text-align: left;
+  color: var(--text);
+  background: transparent;
+  border: none;
+  border-left: 3px solid;
+  border-radius: 4px;
+  padding: 5px 8px;
+  cursor: pointer;
+}
+.node-menu button:hover, .node-menu button:focus-visible { background: var(--panel-2); outline: none; }
