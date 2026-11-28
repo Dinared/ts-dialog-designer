@@ -67,6 +67,21 @@ export default function FolderSettingsDialog({ folderName, settings, onSave, onC
           <pre className="code-view preview">{`export interface DialogueImageNode {\n  type: "image";\n  content: () => ${shownType};\n  …\n}`}</pre>
         </label>
 
+        <div className="field">
+          <span>The Main module</span>
+          <p className="hint">
+            The exported files import <code>Main</code> from <code>../Main</code>: they expect a <code>Main.ts</code> next to
+            the <strong>{folderName}</strong> folder (in its parent folder) wherever the exports end up. Files in
+            sub-folders reach the same file with more <code>../</code>, and so does <code>{DEFINITIONS_FILE}</code>.
+            Image nodes return <code>Main.&lt;name&gt;</code>, and the default image type is <code>Main.AssetImage</code>,
+            so <code>Main.ts</code> re-exports the image type and every image, e.g.:
+          </p>
+          <pre className="code-view preview">{`// Main.ts
+export { AssetImage } from "../Assets/Asset";
+
+export * from "../Assets/AssetImg";`}</pre>
+        </div>
+
         <div className="row end">
           <button type="button" onClick={onClose}>Cancel</button>
           <button type="submit" className="primary" disabled={saving}>

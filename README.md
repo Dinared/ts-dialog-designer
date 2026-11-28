@@ -58,6 +58,15 @@ The `Dialogue` / `DialogueNode` types live in one shared `Definitions.ts` in the
 
 - **Image type**: the type image nodes return, e.g. `Main.Sprite` or `string` (default `Main.AssetImage`). The images that `Main` exports have to match it. If the type doesn't refer to `Main`, `Definitions.ts` doesn't import `Main` at all.
 
+The exported files expect to find `Main.ts` at `../Main` from the opened folder, i.e. next to that folder, wherever the exports end up. Files in sub-folders reach the same file with more `../`, and so does `Definitions.ts`. Image nodes return `Main.<name>` and the default image type is `Main.AssetImage`, so `Main.ts` re-exports the image type and every image, e.g.:
+
+```ts
+// Main.ts
+export { AssetImage } from "../Assets/Asset";
+
+export * from "../Assets/AssetImg";
+```
+
 ## Example output
 
 ```ts
