@@ -37,7 +37,7 @@ npm run build
 
 Text lines are edited like lines in a text editor. <kbd>Enter</kbd> splits the line at the cursor, and <kbd>Backspace</kbd> at the start of a line joins it to the previous one. Pasting several lines inserts them as separate lines. Projects saved before text nodes had lines are converted when opened: each line of the old text becomes one entry.
 
-A label is a named entry point, and flow continues through its output. Its const is emitted before the dialogue object. A goto has no output: it jumps to the label it names. The label doesn't have to be in the same dialogue. A goto to a label from another file works as long as that label's const is in scope, e.g. through an import in the file header. Labels can be entered from outside, so they count as entry points when the editor warns about unreachable nodes.
+A label is a named entry point, and flow continues through its output. Its const is emitted before the dialogue object. A goto has no output: it jumps to the label it names. When that label is in the open dialogue, a **Go to label** button on the goto node (and in its Node tab) selects the label and shows it on the canvas. The label doesn't have to be in the same dialogue. A goto to a label from another file works as long as that label's const is in scope, e.g. through an import in the file header. Labels can be entered from outside, so they count as entry points when the editor warns about unreachable nodes.
 
 Branch conditions are meant to be evaluated in order: the first one that returns `true` is taken, and `fallback` is used if none do. The player picks a choice manually.
 

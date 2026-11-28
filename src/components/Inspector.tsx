@@ -8,6 +8,8 @@ interface Props {
   isStart: boolean;
   /** Label names defined in this dialogue, offered as goto targets. */
   labelNames: string[];
+  /** For a goto whose label is in this dialogue: selects and shows that label node. */
+  onJumpToLabel?: () => void;
   onChange: (patch: Partial<DialogueNodeData>) => void;
   onSetStart: () => void;
   onDelete: () => void;
@@ -27,6 +29,7 @@ export default function Inspector({
   node,
   isStart,
   labelNames,
+  onJumpToLabel,
   onChange,
   onSetStart,
   onDelete,
@@ -102,14 +105,27 @@ export default function Inspector({
       {isName && (
         <label className="field">
           <span>{kind === "label" ? "Label name" : "Target label"}</span>
-          <input
-            className={`code${nameProblem ? " invalid" : ""}`}
-            value={content}
-            placeholder={meta.placeholder}
-            spellCheck={false}
-            list={kind === "goto" ? "label-names" : undefined}
-            onChange={(e) => onChange({ content: e.target.value })}
-          />
+          <div className="input-row">
+            <input
+              className={`code${nameProblem ? " invalid" : ""}`}
+              value={content}
+              placeholder={meta.placeholder}
+              spellCheck={false}
+              list={kind === "goto" ? "label-names" : undefined}
+              onChange={(e) => onChange({ content: e.target.value })}
+            />
+            {kind === "goto" && onJumpToLabel && (
+              <button
+                title="Select the label node and show it on the canvas"
+                onClick={(e) => {
+                  e.preventDefault(); // inside a <label>: don't refocus the input
+                  onJumpToLabel();
+                }}
+              >
+                Go to label
+              </button>
+            )}
+          </div>
           {kind === "goto" && (
             <datalist id="label-names">
               {labelNames.map((l) => <option key={l} value={l} />)}

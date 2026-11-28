@@ -15,7 +15,7 @@ import {
   type FinalConnectionState,
   type NodeTypes,
 } from "@xyflow/react";
-import DialogueNode, { StartNodeContext } from "./components/DialogueNode";
+import DialogueNode, { GotoContext, StartNodeContext } from "./components/DialogueNode";
 import Inspector from "./components/Inspector";
 import ProjectPanel from "./components/ProjectPanel";
 import FileTree from "./components/FileTree";
@@ -466,6 +466,27 @@ export default function App() {
     rf.setCenter(n.position.x + 110, n.position.y + 40, { zoom: 1.1, duration: 300 });
   };
 
+  // Gotos can jump to labels in this dialogue. Label names map to their node (the first, if a name is
+  // defined twice). Rebuilt only when labels change, not on every node move, so canvas nodes don't all re-render.
+  const labelKey = nodes
+    .filter((n) => n.data.kind === "label" && n.data.content.trim())
+    .map((n) => `${n.data.content.trim()}\u0000${n.id}`)
+    .join("\n");
+  const labelIds = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const entry of labelKey ? labelKey.split("\n") : []) {
+      const [name, id] = entry.split("\u0000");
+      if (!map.has(name)) map.set(name, id);
+    }
+    return map;
+  }, [labelKey]);
+  const focusNodeRef = useRef(focusNode);
+  focusNodeRef.current = focusNode;
+  const gotoContext = useMemo(
+    () => ({ labels: labelIds, jumpTo: (id: string) => focusNodeRef.current(id) }),
+    [labelIds],
+  );
+
   /** Starts a new, unsaved dialogue that will be saved into `inFolder` (by default the current one). */
   const newProject = (inFolder: string = folder) => {
     if (dir ? !confirmDiscard() : !window.confirm("Discard the current dialogue and start a new one?")) return;
@@ -670,6 +691,7 @@ export default function App() {
         )}
         <div className="canvas">
           <StartNodeContext.Provider value={settings.startNodeId}>
+          <GotoContext.Provider value={gotoContext}>
             <ReactFlow<DNode, DEdge>
               nodes={nodes}
               edges={edges}
@@ -686,6 +708,7 @@ export default function App() {
               <Controls />
               <MiniMap pannable zoomable nodeColor={(n) => KINDS[(n as DNode).data.kind].color} />
             </ReactFlow>
+          </GotoContext.Provider>
           </StartNodeContext.Provider>
           {pendingDrop && (
             <NodeTypeMenu
@@ -732,7 +755,12 @@ export default function App() {
                 key={selectedNode.id}
                 node={selectedNode}
                 isStart={settings.startNodeId === selectedNode.id}
-                labelNames={nodes.filter((n) => n.data.kind === "label").map((n) => n.data.content.trim()).filter(Boolean)}
+                labelNames={[...labelIds.keys()]}
+                onJumpToLabel={(() => {
+                  const target =
+                    selectedNode.data.kind === "goto" ? labelIds.get(selectedNode.data.content.trim()) : undefined;
+                  return target ? () => focusNode(target) : undefined;
+                })()}
                 onChange={(patch) => updateNode(selectedNode.id, patch)}
                 onSetStart={() => patchSettings({ startNodeId: selectedNode.id })}
                 onDelete={() => deleteNode(selectedNode.id)}

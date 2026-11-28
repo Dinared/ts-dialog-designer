@@ -4,6 +4,12 @@ import { FALLBACK_HANDLE, KINDS, NEXT_HANDLE, type DNode } from "../types";
 
 export const StartNodeContext = createContext<string | null>(null);
 
+/** Lets goto nodes jump to their label: the open dialogue's label names (to node ids), and the jump itself. */
+export const GotoContext = createContext<{ labels: Map<string, string>; jumpTo: (nodeId: string) => void }>({
+  labels: new Map(),
+  jumpTo: () => {},
+});
+
 function preview(text: string, fallback: string) {
   const t = text.trim();
   return t ? <span>{t}</span> : <span className="muted">{fallback}</span>;
@@ -11,6 +17,8 @@ function preview(text: string, fallback: string) {
 
 function DialogueNodeView({ id, data, selected }: NodeProps<DNode>) {
   const startId = useContext(StartNodeContext);
+  const goto = useContext(GotoContext);
+  const gotoTarget = data.kind === "goto" ? goto.labels.get(data.content.trim()) : undefined;
   const updateInternals = useUpdateNodeInternals();
   const handleIds = data.items.map((i) => i.id).join(",");
 
@@ -54,6 +62,18 @@ function DialogueNodeView({ id, data, selected }: NodeProps<DNode>) {
       ) : data.kind === "goto" ? (
         <div className="dnode-body code">
           <span className="goto">→ {data.content.trim() || <span className="muted">(no label)</span>}</span>
+          {gotoTarget && (
+            <button
+              className="goto-jump nodrag"
+              title="Jump to the label"
+              onClick={(e) => {
+                e.stopPropagation();
+                goto.jumpTo(gotoTarget);
+              }}
+            >
+              Go to label ↗
+            </button>
+          )}
         </div>
       ) : (
         <div className={`dnode-body${code ? " code" : ""}`}>

@@ -320,3 +320,23 @@ body.resizing .sidebar-resizer::after { background: var(--accent); }
 .sidebar-resizer:focus-visible { outline: none; }
 /* While dragging: keep the resize cursor everywhere and stop text getting selected. */
 body.resizing { cursor: col-resize; user-select: none; }
+
+/* ---- Goto: jump to label ---- */
+
+.input-row { display: flex; gap: 6px; }
+.input-row input { flex: 1; min-width: 0; }
+.input-row button { flex-shrink: 0; }
+.dnode-body .goto-jump {
+  display: block;
+  margin-top: 6px;
+  font: inherit;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 11px;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+.dnode-body .goto-jump:hover { border-color: var(--kind); }
