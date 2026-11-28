@@ -607,7 +607,22 @@ export default function App() {
       openFile(jumpBack.file, { to: { nodeId: jumpBack.nodeId } });
     }
   };
-  const gotoContext = useMemo(() => ({ jumpFor: gotoJump }), [gotoJump]);
+  const goBackRef = useRef(goBack);
+  goBackRef.current = goBack;
+  // The Back button is drawn on the node the jump landed on; it names the dialogue it returns to if that's
+  // another one.
+  const backTarget = jumpBack?.target ?? null;
+  const backTo =
+    jumpBack && jumpBack.file && jumpBack.file !== currentFile
+      ? jumpBack.file.slice(jumpBack.file.lastIndexOf("/") + 1).replace(/\.dialog\.json$/, "")
+      : null;
+  const gotoContext = useMemo(
+    () => ({
+      jumpFor: gotoJump,
+      back: backTarget ? { target: backTarget, to: backTo, go: () => goBackRef.current() } : null,
+    }),
+    [gotoJump, backTarget, backTo],
+  );
 
   /** Starts a new, unsaved dialogue that will be saved into `inFolder` (by default the current one). */
   const newProject = (inFolder: string = folder) => {
@@ -863,22 +878,6 @@ export default function App() {
             </ReactFlow>
           </GotoContext.Provider>
           </StartNodeContext.Provider>
-          {jumpBack && (
-            <button
-              className="jump-back"
-              title={
-                jumpBack.file !== currentFile
-                  ? `Open ${jumpBack.file} again and select the goto you jumped from`
-                  : "Select the goto you jumped from"
-              }
-              onClick={goBack}
-            >
-              ← Back
-              {jumpBack.file !== currentFile && jumpBack.file && (
-                <span className="muted"> to {jumpBack.file.slice(jumpBack.file.lastIndexOf("/") + 1).replace(/\.dialog\.json$/, "")}</span>
-              )}
-            </button>
-          )}
           {pendingDrop && (
             <NodeTypeMenu
               x={pendingDrop.screen.x}

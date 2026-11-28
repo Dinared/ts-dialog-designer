@@ -8,8 +8,14 @@ export const StartNodeContext = createContext<string | null>(null);
 /** Lets goto nodes jump to their target: how a goto with this data jumps, or undefined if it can't. */
 export const GotoContext = createContext<{
   jumpFor: (node: { id: string; data: DNode["data"] }) => (() => void) | undefined;
+  /**
+   * After a jump: the node it landed on (which shows a Back button), the other dialogue Back returns to
+   * (null: this one), and going back.
+   */
+  back: { target: string; to: string | null; go: () => void } | null;
 }>({
   jumpFor: () => undefined,
+  back: null,
 });
 
 /** `highlight`: the text is TypeScript (a script or a condition). */
@@ -34,6 +40,18 @@ function DialogueNodeView({ id, data, selected }: NodeProps<DNode>) {
 
   return (
     <div className={`dnode${selected ? " selected" : ""}`} style={{ "--kind": meta.color } as CSSProperties}>
+      {goto.back?.target === id && (
+        <button
+          className="jump-back nodrag"
+          title={goto.back.to ? `Open ${goto.back.to} again and select the goto you jumped from` : "Select the goto you jumped from"}
+          onClick={(e) => {
+            e.stopPropagation();
+            goto.back?.go();
+          }}
+        >
+          ← Back{goto.back.to && <span className="muted"> to {goto.back.to}</span>}
+        </button>
+      )}
       <Handle type="target" position={Position.Left} className="handle-in" />
       <div className="dnode-header">
         <span className="dnode-kind">{meta.label}</span>

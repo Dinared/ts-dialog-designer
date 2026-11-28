@@ -155,6 +155,7 @@ code { font-family: var(--mono); font-size: 12px; background: var(--panel-2); pa
 /* ---- Canvas nodes ---- */
 
 .dnode {
+  position: relative;
   width: 230px;
   background: var(--panel);
   border: 1px solid var(--border);
@@ -357,18 +358,23 @@ body.resizing { cursor: col-resize; user-select: none; }
 
 /* ---- Back from a goto jump ---- */
 
+/* Sits just below the node a goto jumped to, aligned with its left edge. */
 .jump-back {
   position: absolute;
-  top: 12px;
-  left: 12px;
+  top: calc(100% + 6px);
+  left: -1px;
   z-index: 10;
+  white-space: nowrap;
   font: inherit;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 12px;
+  line-height: 1.2;
   font-weight: 600;
   color: #0d1420;
   background: var(--accent);
   border: 1px solid var(--accent);
   border-radius: 6px;
-  padding: 5px 12px;
+  padding: 4px 10px;
   cursor: pointer;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4);
 }
