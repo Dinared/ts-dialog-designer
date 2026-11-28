@@ -21,8 +21,6 @@ export type DNode = Node<DialogueNodeData, "dialogue">;
 export interface ProjectSettings {
   /** Dialogue name; used for the export file name and the exported const. */
   name: string;
-  /** Parameter list given to every generated function, e.g. `ctx: GameContext`. */
-  params: string;
   /** Emitted verbatim at the top of the exported file (imports, etc). */
   header: string;
   /** Whether the exported file declares its own Dialogue types. */

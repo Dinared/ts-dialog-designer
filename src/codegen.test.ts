@@ -16,15 +16,17 @@ const MAIN_MODULE = [
 
 /**
  * Type-checks a generated file with the real compiler; returns tsc output ("" on success).
- * The file is placed one folder below a Main.ts holding `main` (omit it to check without Main).
+ * The file is placed in a "dialogues" folder next to a Main.ts holding `main` (null: check without Main),
+ * `depth` sub-folders further down.
  */
-function typecheck(code: string, main: string | null = MAIN_MODULE): string {
+function typecheck(code: string, main: string | null = MAIN_MODULE, depth = 0): string {
   const dir = mkdtempSync(join(tmpdir(), "dialog-tool-"));
   try {
     if (main !== null) writeFileSync(join(dir, "Main.ts"), main);
-    mkdirSync(join(dir, "dialogues"));
-    writeFileSync(join(dir, "dialogues", "dialogue.ts"), code);
-    execFileSync(tsc, ["--noEmit", "--strict", "--target", "ES2022", "--module", "ESNext", "--moduleResolution", "bundler", "dialogues/dialogue.ts"], {
+    const sub = ["dialogues", ...Array.from({ length: depth }, (_, i) => `sub${i}`)];
+    mkdirSync(join(dir, ...sub), { recursive: true });
+    writeFileSync(join(dir, ...sub, "dialogue.ts"), code);
+    execFileSync(tsc, ["--noEmit", "--strict", "--target", "ES2022", "--module", "ESNext", "--moduleResolution", "bundler", [...sub, "dialogue.ts"].join("/")], {
       cwd: dir,
       encoding: "utf8",
     });
@@ -50,6 +52,13 @@ describe("generate", () => {
 
   it("sample project has no errors", () => {
     expect(validate(settings, nodes, edges).filter((p) => p.level === "error")).toEqual([]);
+  });
+
+  it("drops the old function parameters setting from project files", () => {
+    const old = sampleProject();
+    const loaded = deserialize({ ...old, settings: { ...old.settings, params: "ctx: Ctx" } });
+    expect(loaded.settings).not.toHaveProperty("params");
+    expect(generate(loaded.settings, loaded.nodes, loaded.edges)).not.toContain("ctx");
   });
 
   it("keeps UUID node ids and migrates hand-written ones", () => {
@@ -146,24 +155,35 @@ describe("generate", () => {
     expect(typecheck(TARGET_PROJECT + "\n" + code)).toBe("");
   });
 
-  it("passes function parameters and escapes text", () => {
-    const s = { ...settings, params: "ctx: Ctx" };
+  it("adds a ../ to the Main import for every sub-folder level", () => {
+    expect(generate(settings, nodes, edges)).toMatch(/^import \* as Main from "\.\.\/Main";\n/);
+    expect(generate(settings, nodes, edges, 0)).toMatch(/^import \* as Main from "\.\.\/Main";\n/);
+    expect(generate(settings, nodes, edges, 1)).toMatch(/^import \* as Main from "\.\.\/\.\.\/Main";\n/);
+    expect(generate(settings, nodes, edges, 3)).toMatch(/^import \* as Main from "(\.\.\/){4}Main";\n/);
+    const nested = TARGET_PROJECT + "\n" + generate(settings, nodes, edges, 2);
+    expect(typecheck(nested, MAIN_MODULE, 2)).toBe("");
+    expect(typecheck(nested, MAIN_MODULE, 1)).toContain("Cannot find module '../../../Main'");
+  });
+
+  it("generates parameterless functions and escapes text", () => {
     const ns = nodes.map((n) => {
       if (n.id === portrait) return { ...n, data: { ...n.data, content: "Main.MerchantSmiling;" } };
-      if (n.id === pay) return { ...n, data: { ...n.data, content: "ctx.gold -= 10;" } };
+      if (n.id === pay) return { ...n, data: { ...n.data, content: "player.gold -= 10;" } };
       if (n.id === greeting) return { ...n, data: { ...n.data, content: 'He said "hi"\nand left `${x}`' } };
       if (n.data.kind === "branch") {
-        return { ...n, data: { ...n.data, items: [{ id: "b_rich", content: "ctx.gold >= 10 &&\nctx.gold < 99;" }] } };
+        return { ...n, data: { ...n.data, items: [{ id: "b_rich", content: "player.gold >= 10 &&\nplayer.gold < 99;" }] } };
       }
       return n;
     });
-    const code = generate(s, ns, edges);
-    expect(code).toContain("content: (ctx: Ctx) => {");
+    const code = generate(settings, ns, edges);
+    expect(code).toContain("content: () => {");
+    expect(code).toContain("condition: () => {");
+    expect(code).toContain("text: () => {");
     expect(code).toContain('return "He said \\"hi\\"\\nand left `${x}`";');
     expect(code).toContain("return Main.MerchantSmiling;");
     expect(code).not.toContain("Main.Main.");
     expect(code).not.toContain("ImageContent");
-    expect(typecheck(code.replace("\n\n", "\n\ninterface Ctx { gold: number }\n"))).toBe("");
+    expect(typecheck(TARGET_PROJECT + "\n" + code)).toBe("");
   });
 });
 

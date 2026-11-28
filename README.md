@@ -17,8 +17,8 @@ npm run build
 - **Delete** the selected nodes or edges with <kbd>Delete</kbd>/<kbd>Backspace</kbd>.
 - The **Dialogue** tab holds the export settings and lists any problems. Click a problem to jump to its node.
 - The **TypeScript** tab shows a live preview of the export.
-- **Open folder…** to work in a folder on disk. The panel on the left lists its `*.dialog.json` files. Click one to open it, or use **+ New dialogue**.
-- **Save** (<kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>S</kbd>) writes `<Name>.dialog.json` (the editable source) and `<Name>.ts` (the export) side by side. If the dialogue has errors, only the `.json` is written and the existing `.ts` is left unchanged. Renaming a dialogue renames both files when you save.
+- **Open folder…** to work in a folder on disk. The panel on the left shows its `*.dialog.json` files as a tree, sub-folders included (hidden folders and `node_modules` are skipped). Click a file to open it. Hover a folder (or use the buttons next to the root) and click **+** for a new dialogue in it or **+📁** for a new sub-folder.
+- **Save** (<kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>S</kbd>) writes `<Name>.dialog.json` (the editable source) and `<Name>.ts` (the export) side by side in the dialogue's folder. If the dialogue has errors, only the `.json` is written and the existing `.ts` is left unchanged. Renaming a dialogue renames both files when you save. Picking another **Folder** in the Dialogue tab moves both files there when you save.
 - Your work is also autosaved in the browser, and the last folder is remembered. After a reload, click **Reopen <folder>** if the browser asks for access again.
 - Folder access needs a Chromium-based browser (Chrome, Edge, Opera…). Other browsers get **Open…** / **Save project** / **Export .ts** instead, which upload and download single files.
 
@@ -41,10 +41,9 @@ Branch conditions are meant to be evaluated in order: the first one that returns
 ## Export settings
 
 - **Name** sets the file name and the exported const (`Merchant intro` → `Merchant_intro.ts`, `export const merchantIntro`).
-- **Function parameters** is added to every generated function, e.g. `ctx: GameContext`, so script, image and condition content can use `ctx`.
 - **File header** is emitted verbatim near the top of the file. Put any other imports your content needs here.
 
-Every exported file starts with `import * as Main from "../Main";`. `Main` lives in the project the file is used in (not in this tool) and must export the images that image nodes name and the `AssetImage` type. The label name `Main` is reserved because of this import.
+Every exported file starts with `import * as Main from "../Main";`, with one more `../` for every sub-folder level below the opened folder (`npcs/merchant/X.ts` imports `"../../../Main"`). So `Main` sits next to the opened dialogue folder. `Main` lives in the project the file is used in (not in this tool) and must export the images that image nodes name and the `AssetImage` type. The label name `Main` is reserved because of this import.
 - **Include Dialogue type definitions**: when this is on, the file declares the `Dialogue` / `DialogueNode` types itself. Turn it off if your project already defines them, and import `Dialogue` in the header instead.
 
 ## Example output
@@ -87,4 +86,5 @@ export const merchantIntro: Dialogue = {
 - `src/codegen.ts`: validation and TypeScript generation. This is pure logic and has no React in it.
 - `src/project.ts`: the project file format, (de)serialization, and the sample dialogue.
 - `src/App.tsx`: the editor shell (React Flow canvas, toolbar, sidebar).
-- `src/components/`: the canvas node, the node inspector, and the dialogue settings panel.
+- `src/folder.ts`: reading and writing the opened folder and its sub-folders (File System Access API).
+- `src/components/`: the canvas node, the node inspector, the dialogue settings panel, and the file tree.

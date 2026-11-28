@@ -1,6 +1,8 @@
 /**
  * Working with a folder on disk through the File System Access API (Chromium browsers).
- * A folder holds `<base>.dialog.json` sources; each one is saved together with its `<base>.ts` export.
+ * The folder (and its sub-folders) hold `<base>.dialog.json` sources; each one is saved together with
+ * its `<base>.ts` export next to it. Files and folders are addressed by "/"-separated paths relative to
+ * the opened folder, e.g. "npcs/merchant/Merchant_intro.dialog.json"; "" is the opened folder itself.
  */
 import { fileNameFor } from "./codegen";
 
@@ -21,8 +23,40 @@ export const supportsFolders = typeof window !== "undefined" && typeof window.sh
 /** "Merchant intro" -> "Merchant_intro.dialog.json" */
 export const jsonNameFor = (dialogueName: string) => fileNameFor(dialogueName).replace(/\.ts$/, JSON_EXT);
 
-/** "Merchant_intro.dialog.json" -> "Merchant_intro.ts" */
+/** "npcs/Merchant_intro.dialog.json" -> "npcs/Merchant_intro.ts" */
 export const tsNameForJson = (jsonName: string) => jsonName.slice(0, -JSON_EXT.length) + ".ts";
+
+// ---- Paths ----
+
+/** "a/b/c.dialog.json" -> "a/b"; "c.dialog.json" -> "" */
+export const dirOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
+
+/** "a/b/c.dialog.json" -> "c.dialog.json" */
+export const baseOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+
+export const joinPath = (folder: string, name: string) => (folder ? `${folder}/${name}` : name);
+
+/** How many folders deep `folder` is below the opened folder ("" -> 0, "a/b" -> 2). */
+export const depthOf = (folder: string) => (folder ? folder.split("/").length : 0);
+
+/** Why `name` can't be used as a new folder name, or null if it can. */
+export function folderNameProblem(name: string): string | null {
+  if (!name) return "is empty";
+  if (/[\\/:*?"<>|]/.test(name)) return 'can\'t contain / \\ : * ? " < > |';
+  if (name.startsWith(".")) return "can't start with a dot";
+  if (name !== name.trim()) return "can't start or end with a space";
+  return null;
+}
+
+/** Folders that are never scanned: hidden ones and dependency folders. */
+const SKIPPED = (name: string) => name.startsWith(".") || name === "node_modules";
+
+/** Walks down to the folder at `path`, optionally creating missing folders on the way. */
+async function folderAt(root: FileSystemDirectoryHandle, path: string, create = false) {
+  let d = root;
+  for (const part of path.split("/").filter(Boolean)) d = await d.getDirectoryHandle(part, { create });
+  return d;
+}
 
 export async function pickFolder(): Promise<FileSystemDirectoryHandle | null> {
   try {
@@ -40,31 +74,55 @@ export async function ensurePermission(dir: FileSystemDirectoryHandle, request: 
   return request && (await dir.requestPermission?.(desc)) === "granted";
 }
 
-/** Names of the dialogue sources in the folder, sorted. */
-export async function listDialogues(dir: FileSystemDirectoryHandle): Promise<string[]> {
-  const names: string[] = [];
-  for await (const entry of dir.values()) {
-    if (entry.kind === "file" && entry.name.endsWith(JSON_EXT)) names.push(entry.name);
-  }
-  return names.sort((a, b) => a.localeCompare(b));
+export interface FolderTree {
+  /** Paths of every dialogue source, sorted. */
+  files: string[];
+  /** Paths of every sub-folder (empty ones included), sorted. */
+  folders: string[];
 }
 
-export async function readText(dir: FileSystemDirectoryHandle, name: string): Promise<string> {
-  const handle = await dir.getFileHandle(name);
+/** Scans the opened folder and all its sub-folders. */
+export async function scanFolder(root: FileSystemDirectoryHandle): Promise<FolderTree> {
+  const tree: FolderTree = { files: [], folders: [] };
+  const walk = async (d: FileSystemDirectoryHandle, path: string) => {
+    for await (const entry of d.values()) {
+      const p = joinPath(path, entry.name);
+      if (entry.kind === "file") {
+        if (entry.name.endsWith(JSON_EXT)) tree.files.push(p);
+      } else if (!SKIPPED(entry.name)) {
+        tree.folders.push(p);
+        await walk(entry as FileSystemDirectoryHandle, p);
+      }
+    }
+  };
+  await walk(root, "");
+  const byName = (a: string, b: string) => a.localeCompare(b);
+  tree.files.sort(byName);
+  tree.folders.sort(byName);
+  return tree;
+}
+
+export async function createFolder(root: FileSystemDirectoryHandle, path: string): Promise<void> {
+  await folderAt(root, path, true);
+}
+
+export async function readText(root: FileSystemDirectoryHandle, path: string): Promise<string> {
+  const handle = await (await folderAt(root, dirOf(path))).getFileHandle(baseOf(path));
   return (await handle.getFile()).text();
 }
 
-export async function writeText(dir: FileSystemDirectoryHandle, name: string, text: string): Promise<void> {
-  const handle = await dir.getFileHandle(name, { create: true });
+/** Writes a file, creating its folder (and any missing parents) if needed. */
+export async function writeText(root: FileSystemDirectoryHandle, path: string, text: string): Promise<void> {
+  const handle = await (await folderAt(root, dirOf(path), true)).getFileHandle(baseOf(path), { create: true });
   const stream = await handle.createWritable();
   await stream.write(text);
   await stream.close();
 }
 
 /** Removes a file; a file that's already gone is not an error. */
-export async function removeFile(dir: FileSystemDirectoryHandle, name: string): Promise<void> {
+export async function removeFile(root: FileSystemDirectoryHandle, path: string): Promise<void> {
   try {
-    await dir.removeEntry(name);
+    await (await folderAt(root, dirOf(path))).removeEntry(baseOf(path));
   } catch (err) {
     if ((err as DOMException).name !== "NotFoundError") throw err;
   }

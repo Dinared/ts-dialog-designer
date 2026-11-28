@@ -1,4 +1,5 @@
-import { fileNameFor, toIdentifier } from "../codegen";
+import { fileNameFor, mainImport, toIdentifier } from "../codegen";
+import { depthOf, joinPath, jsonNameFor, tsNameForJson } from "../folder";
 import type { Problem, ProjectSettings } from "../types";
 
 interface Props {
@@ -6,9 +7,12 @@ interface Props {
   problems: Problem[];
   onChange: (patch: Partial<ProjectSettings>) => void;
   onSelectNode: (id: string) => void;
+  /** Where the dialogue is saved, when working in a folder. */
+  location: { root: string; folder: string; folders: string[]; onChange: (folder: string) => void } | null;
 }
 
-export default function ProjectPanel({ settings, problems, onChange, onSelectNode }: Props) {
+export default function ProjectPanel({ settings, problems, onChange, onSelectNode, location }: Props) {
+  const json = location && joinPath(location.folder, jsonNameFor(settings.name));
   return (
     <div className="panel">
       <div className="panel-title">Dialogue</div>
@@ -17,21 +21,28 @@ export default function ProjectPanel({ settings, problems, onChange, onSelectNod
         <span>Name</span>
         <input value={settings.name} onChange={(e) => onChange({ name: e.target.value })} />
         <small className="muted">
-          Exports <code>{fileNameFor(settings.name)}</code> as <code>{toIdentifier(settings.name)}</code>
+          Exports <code>{location ? tsNameForJson(json!) : fileNameFor(settings.name)}</code> as{" "}
+          <code>{toIdentifier(settings.name)}</code>
         </small>
       </label>
 
-      <label className="field">
-        <span>Function parameters</span>
-        <input
-          className="code"
-          value={settings.params}
-          placeholder="ctx: GameContext"
-          spellCheck={false}
-          onChange={(e) => onChange({ params: e.target.value })}
-        />
-        <small className="muted">Every generated function takes these, so content can use them.</small>
-      </label>
+      {location && (
+        <label className="field">
+          <span>Folder</span>
+          <select value={location.folder} onChange={(e) => location.onChange(e.target.value)}>
+            <option value="">{location.root}/</option>
+            {location.folders.map((f) => (
+              <option key={f} value={f}>
+                {location.root}/{f}/
+              </option>
+            ))}
+          </select>
+          <small className="muted">
+            Choose another folder to move the dialogue there when you save. Imports Main with{" "}
+            <code>{mainImport(depthOf(location.folder))}</code>
+          </small>
+        </label>
+      )}
 
       <label className="field">
         <span>File header</span>

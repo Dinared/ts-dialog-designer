@@ -17,17 +17,22 @@ import {
 import DialogueNode, { StartNodeContext } from "./components/DialogueNode";
 import Inspector from "./components/Inspector";
 import ProjectPanel from "./components/ProjectPanel";
+import FileTree from "./components/FileTree";
 import { fileNameFor, generate, validate } from "./codegen";
 import { defaultSettings, deserialize, makeNode, sampleProject, serialize, uid } from "./project";
 import {
+  createFolder,
+  depthOf,
+  dirOf,
   ensurePermission,
+  joinPath,
   jsonNameFor,
-  listDialogues,
   pickFolder,
   recallFolder,
   readText,
   rememberFolder,
   removeFile,
+  scanFolder,
   supportsFolders,
   tsNameForJson,
   writeText,
@@ -45,6 +50,8 @@ import {
 const STORAGE_KEY = "dialog-tool:project";
 /** The `.dialog.json` in the open folder that the autosaved project belongs to. */
 const FILE_KEY = "dialog-tool:file";
+/** The sub-folder an unsaved dialogue will be saved into. */
+const FOLDER_KEY = "dialog-tool:folder";
 const nodeTypes: NodeTypes = { dialogue: DialogueNode };
 const defaultEdgeOptions: DefaultEdgeOptions = {
   type: "smoothstep",
@@ -120,7 +127,6 @@ export default function App() {
   const [savedSnapshot, setSavedSnapshot] = useState<string | null>(() =>
     initial.isSample ? snapshotOf(initial.project) : null,
   );
-  const dirty = snapshot !== savedSnapshot;
 
   // Autosave to the browser, so a reload never loses work.
   useEffect(() => storageSet(STORAGE_KEY, snapshot), [snapshot]);
@@ -130,13 +136,25 @@ export default function App() {
   /** A folder from a previous session that needs a click to get access again. */
   const [rememberedDir, setRememberedDir] = useState<FileSystemDirectoryHandle | null>(null);
   const [files, setFiles] = useState<string[]>([]);
+  const [folders, setFolders] = useState<string[]>([]);
+  /** Path of the open dialogue's `.dialog.json`, relative to the opened folder; null until it's saved. */
   const [currentFile, setCurrentFileState] = useState<string | null>(() => storageGet(FILE_KEY));
+  /** Sub-folder the open dialogue is saved in ("" = the opened folder). Changing it moves the files on save. */
+  const [folder, setFolderState] = useState<string>(() => {
+    const file = storageGet(FILE_KEY);
+    return file !== null ? dirOf(file) : (storageGet(FOLDER_KEY) ?? "");
+  });
+  const dirty = snapshot !== savedSnapshot || (currentFile !== null && dirOf(currentFile) !== folder);
   const [status, setStatus] = useState<Status | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const setCurrentFile = (name: string | null) => {
-    setCurrentFileState(name);
-    storageSet(FILE_KEY, name);
+  const setCurrentFile = (path: string | null) => {
+    setCurrentFileState(path);
+    storageSet(FILE_KEY, path);
+  };
+  const setFolder = (path: string) => {
+    setFolderState(path);
+    storageSet(FOLDER_KEY, path);
   };
 
   const showStatus = (text: string, level: Status["level"] = "info") => setStatus({ text, level });
@@ -147,18 +165,22 @@ export default function App() {
   }, [status]);
 
   const refreshFiles = async (d = dir) => {
-    if (d) setFiles(await listDialogues(d));
+    if (!d) return;
+    const tree = await scanFolder(d);
+    setFiles(tree.files);
+    setFolders(tree.folders);
+    return tree;
   };
 
   /** Starts working in `d`. `keepFile`: the open dialogue belongs to this folder (it's the one from last time). */
   const connectFolder = async (d: FileSystemDirectoryHandle, keepFile: boolean) => {
-    const names = await listDialogues(d);
+    const tree = (await refreshFiles(d))!;
     setDir(d);
     setRememberedDir(null);
-    setFiles(names);
     rememberFolder(d);
     const file = keepFile ? currentFile : null;
-    if (file && names.includes(file)) {
+    if (!keepFile || !(folder === "" || tree.folders.includes(folder))) setFolder("");
+    if (file && tree.files.includes(file)) {
       // Compare the autosaved work with what's on disk, so unsaved changes still show as unsaved.
       try {
         setSavedSnapshot(snapshotOf(deserialize(JSON.parse(await readText(d, file)))));
@@ -213,7 +235,9 @@ export default function App() {
   const closeFolder = () => {
     setDir(null);
     setFiles([]);
+    setFolders([]);
     setCurrentFile(null);
+    setFolder("");
     setSavedSnapshot(null);
     rememberFolder(null);
   };
@@ -227,15 +251,28 @@ export default function App() {
     setPendingFit(true);
   };
 
-  const openFile = async (name: string) => {
-    if (!dir || name === currentFile || !confirmDiscard()) return;
+  const openFile = async (path: string) => {
+    if (!dir || path === currentFile || !confirmDiscard()) return;
     try {
-      const loaded = deserialize(JSON.parse(await readText(dir, name)));
+      const loaded = deserialize(JSON.parse(await readText(dir, path)));
       loadProject(loaded);
-      setCurrentFile(name);
+      setCurrentFile(path);
+      setFolder(dirOf(path));
       setSavedSnapshot(snapshotOf(loaded));
     } catch (err) {
-      showStatus(`Could not open ${name}: ${(err as Error).message}`, "error");
+      showStatus(`Could not open ${path}: ${(err as Error).message}`, "error");
+    }
+  };
+
+  const newFolder = async (path: string) => {
+    if (!dir) return false;
+    try {
+      await createFolder(dir, path);
+      await refreshFiles();
+      return true;
+    } catch (err) {
+      showStatus(`Could not create ${path}: ${(err as Error).message}`, "error");
+      return false;
     }
   };
 
@@ -251,8 +288,8 @@ export default function App() {
   const problems = useMemo(() => validate(settings, nodes, edges), [settings, nodes, edges]);
   const errors = problems.filter((p) => p.level === "error");
   const code = useMemo(
-    () => (tab === "code" ? generate(settings, nodes, edges) : ""),
-    [tab, settings, nodes, edges],
+    () => (tab === "code" ? generate(settings, nodes, edges, depthOf(folder)) : ""),
+    [tab, settings, nodes, edges, folder],
   );
 
   const patchSettings = (patch: Partial<ProjectSettings>) => setSettings((s) => ({ ...s, ...patch }));
@@ -309,18 +346,23 @@ export default function App() {
     rf.setCenter(n.position.x + 110, n.position.y + 40, { zoom: 1.1, duration: 300 });
   };
 
-  const newProject = () => {
+  /** Starts a new, unsaved dialogue that will be saved into `inFolder` (by default the current one). */
+  const newProject = (inFolder: string = folder) => {
     if (dir ? !confirmDiscard() : !window.confirm("Discard the current dialogue and start a new one?")) return;
     const empty = { settings: defaultSettings(), nodes: [], edges: [] };
     loadProject(empty);
     setCurrentFile(null);
+    setFolder(inFolder);
     setSavedSnapshot(snapshotOf(empty));
   };
 
-  /** Writes `<name>.dialog.json` and `<name>.ts` to the folder. Renaming the dialogue renames both files. */
+  /**
+   * Writes `<folder>/<name>.dialog.json` and `<folder>/<name>.ts`. Renaming the dialogue or changing its
+   * folder renames / moves both files.
+   */
   const saveToFolder = async () => {
     if (!dir || busy) return;
-    const target = jsonNameFor(settings.name);
+    const target = joinPath(folder, jsonNameFor(settings.name));
     if (
       target !== currentFile &&
       files.includes(target) &&
@@ -332,7 +374,9 @@ export default function App() {
     try {
       const json = JSON.stringify(serialize(settings, nodes, edges), null, 2) + "\n";
       await writeText(dir, target, json);
-      if (errors.length === 0) await writeText(dir, tsNameForJson(target), generate(settings, nodes, edges));
+      if (errors.length === 0) {
+        await writeText(dir, tsNameForJson(target), generate(settings, nodes, edges, depthOf(folder)));
+      }
       if (currentFile && currentFile !== target) {
         await removeFile(dir, currentFile);
         await removeFile(dir, tsNameForJson(currentFile));
@@ -425,7 +469,7 @@ export default function App() {
             <>
               {rememberedDir && !dir && <button onClick={reopenFolder}>Reopen {rememberedDir.name}</button>}
               <button onClick={openFolder}>{dir ? "Change folder…" : "Open folder…"}</button>
-              <button onClick={newProject}>New</button>
+              <button onClick={() => newProject()}>New</button>
               <button
                 className="primary"
                 onClick={save}
@@ -442,7 +486,7 @@ export default function App() {
             </>
           ) : (
             <>
-              <button onClick={newProject}>New</button>
+              <button onClick={() => newProject()}>New</button>
               <button onClick={() => fileInput.current?.click()}>Open…</button>
               <button onClick={saveProject}>Save project</button>
               <button
@@ -470,29 +514,20 @@ export default function App() {
 
       <main className="workspace">
         {dir && (
-          <aside className="files">
-            <div className="files-head">
-              <span className="folder" title={dir.name}>{dir.name}</span>
-              <button title="Rescan the folder" onClick={() => refreshFiles().catch(() => {})}>⟳</button>
-              <button title="Close the folder" onClick={closeFolder}>✕</button>
-            </div>
-            <ul>
-              {currentFile === null && (
-                <li className="active">
-                  <span className="name">{jsonNameFor(settings.name)}</span>
-                  <span className="tag">new</span>
-                </li>
-              )}
-              {files.map((f) => (
-                <li key={f} className={f === currentFile ? "active" : ""} onClick={() => openFile(f)} title={f}>
-                  <span className="name">{f.slice(0, -".dialog.json".length)}</span>
-                  {f === currentFile && dirty && <span className="tag">unsaved</span>}
-                </li>
-              ))}
-            </ul>
-            {files.length === 0 && currentFile !== null && <p className="muted">No dialogues yet.</p>}
-            <button onClick={newProject}>+ New dialogue</button>
-          </aside>
+          <FileTree
+            rootName={dir.name}
+            files={files}
+            folders={folders}
+            currentFile={currentFile}
+            currentFolder={folder}
+            currentName={jsonNameFor(settings.name)}
+            dirty={dirty}
+            onOpen={openFile}
+            onNewDialogue={newProject}
+            onNewFolder={newFolder}
+            onRefresh={() => refreshFiles().catch(() => {})}
+            onClose={closeFolder}
+          />
         )}
         <div className="canvas">
           <StartNodeContext.Provider value={settings.startNodeId}>
@@ -541,7 +576,13 @@ export default function App() {
               />
             )}
             {tab === "project" && (
-              <ProjectPanel settings={settings} problems={problems} onChange={patchSettings} onSelectNode={focusNode} />
+              <ProjectPanel
+                settings={settings}
+                problems={problems}
+                onChange={patchSettings}
+                onSelectNode={focusNode}
+                location={dir ? { root: dir.name, folder, folders, onChange: setFolder } : null}
+              />
             )}
             {tab === "code" && (
               <div className="panel code-panel">
