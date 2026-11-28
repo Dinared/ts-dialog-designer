@@ -76,6 +76,16 @@ code { font-family: var(--mono); font-size: 12px; background: var(--panel-2); pa
 .toolbar .group { display: flex; gap: 6px; flex-wrap: wrap; }
 .toolbar .group.right { margin-left: auto; }
 .toolbar button.add { border-left-width: 3px; }
+.toolbar .zoom { display: flex; }
+.toolbar .zoom button { border-radius: 0; min-width: 30px; }
+.toolbar .zoom button + button { margin-left: -1px; }
+.toolbar .zoom button:first-child { border-radius: 6px 0 0 6px; }
+.toolbar .zoom button:last-child { border-radius: 0 6px 6px 0; }
+.toolbar .zoom .zoom-level { min-width: 54px; font-variant-numeric: tabular-nums; }
+
+/* The panels follow the zoom picked in the toolbar; the canvas has its own. */
+:root { --ui-zoom: 1; }
+.toolbar, .files, .sidebar, .modal-backdrop { zoom: var(--ui-zoom); }
 .toolbar .autosave { gap: 6px; padding: 0 4px; cursor: pointer; user-select: none; }
 
 .workspace { flex: 1; display: flex; min-height: 0; }

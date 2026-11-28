@@ -142,8 +142,16 @@ const SIDEBAR_MIN = 280;
 /** Always leave the canvas at least this much room. */
 const CANVAS_MIN = 320;
 
-const clampSidebar = (w: number) =>
-  Math.round(Math.max(SIDEBAR_MIN, Math.min(w, window.innerWidth - CANVAS_MIN)));
+/** `w` is in the panel's own (unzoomed) pixels; at `zoom` it takes `w * zoom` pixels of the window. */
+const clampSidebar = (w: number, zoom: number) =>
+  Math.round(Math.max(SIDEBAR_MIN, Math.min(w, (window.innerWidth - CANVAS_MIN) / zoom)));
+
+/**
+ * The zoom level of the panels around the canvas (toolbar, files, side panel, dialogs), picked in the toolbar and
+ * remembered in the browser. The canvas isn't zoomed with them: it has its own zoom.
+ */
+const ZOOM_KEY = "dialog-tool:zoom";
+const ZOOM_LEVELS = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
 
 /** A connection that was dropped on empty canvas, waiting for a node type to be picked. */
 interface PendingDrop {
@@ -171,21 +179,39 @@ export default function App() {
   const [tab, setTab] = useState<Tab>("project");
   const [copied, setCopied] = useState(false);
 
+  const [zoom, setZoomState] = useState(() => {
+    const saved = Number(storageGet(ZOOM_KEY));
+    return ZOOM_LEVELS.includes(saved) ? saved : 1;
+  });
+  const setZoom = (z: number) => {
+    setZoomState(z);
+    storageSet(ZOOM_KEY, z === 1 ? null : String(z));
+  };
+  /** Steps to the next zoom level up (+1) or down (-1). */
+  const stepZoom = (dir: 1 | -1) => {
+    const i = ZOOM_LEVELS.indexOf(zoom);
+    setZoom(ZOOM_LEVELS[Math.max(0, Math.min(ZOOM_LEVELS.length - 1, i + dir))]);
+  };
+  useEffect(() => {
+    document.documentElement.style.setProperty("--ui-zoom", String(zoom));
+  }, [zoom]);
+
   const [sidebarWidth, setSidebarWidthState] = useState(() => {
     const saved = Number(storageGet(SIDEBAR_KEY));
-    return clampSidebar(saved > 0 ? saved : SIDEBAR_DEFAULT);
+    return clampSidebar(saved > 0 ? saved : SIDEBAR_DEFAULT, zoom);
   });
   const setSidebarWidth = (w: number) => {
-    const width = clampSidebar(w);
+    const width = clampSidebar(w, zoom);
     setSidebarWidthState(width);
     storageSet(SIDEBAR_KEY, String(width));
   };
-  // Keep it within bounds when the window shrinks.
+  // Keep it within bounds when the window shrinks or the panels are zoomed in.
   useEffect(() => {
-    const onResize = () => setSidebarWidthState((w) => clampSidebar(w));
+    const onResize = () => setSidebarWidthState((w) => clampSidebar(w, zoom));
+    onResize();
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
-  }, []);
+  }, [zoom]);
 
   const startSidebarDrag = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -195,7 +221,8 @@ export default function App() {
     const startX = e.clientX;
     const startWidth = sidebarWidth;
     document.body.classList.add("resizing");
-    const onMove = (ev: PointerEvent) => setSidebarWidth(startWidth + (startX - ev.clientX));
+    // The pointer moves in window pixels; the width is in the zoomed panel's pixels.
+    const onMove = (ev: PointerEvent) => setSidebarWidth(startWidth + (startX - ev.clientX) / zoom);
     const onUp = () => {
       handle.removeEventListener("pointermove", onMove);
       handle.removeEventListener("pointerup", onUp);
@@ -869,6 +896,21 @@ export default function App() {
               </button>
             </>
           )}
+          <div className="zoom" role="group" aria-label="Zoom">
+            <button onClick={() => stepZoom(-1)} disabled={zoom === ZOOM_LEVELS[0]} title="Zoom out">
+              −
+            </button>
+            <button
+              className="zoom-level"
+              onClick={() => setZoom(1)}
+              title="Zoom of the panels (the canvas has its own zoom). Click to reset to 100%."
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+            <button onClick={() => stepZoom(1)} disabled={zoom === ZOOM_LEVELS[ZOOM_LEVELS.length - 1]} title="Zoom in">
+              +
+            </button>
+          </div>
           <input
             ref={fileInput}
             type="file"
