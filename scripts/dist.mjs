@@ -1,6 +1,8 @@
 // Builds the distributable: the web app, embedded into the Rust launcher (launcher/), one executable per
 // platform in out/.
 //
+// Files are named after the version in package.json, e.g. out/dialog-tool-0.1.0-linux-x64.
+//
 //   npm run dist                 Linux and Windows
 //   npm run dist -- linux        only Linux
 //   npm run dist -- windows      only Windows
@@ -9,10 +11,16 @@
 // x86_64-pc-windows-gnu target and the MinGW-w64 linker (see README).
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, statSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { delimiter, join, resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
+// The version in package.json goes into the file names (and into the launcher, which prints it).
+const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+if (!/^[0-9A-Za-z.+-]+$/.test(version ?? "")) {
+  console.error(`package.json has no usable "version" (found ${JSON.stringify(version)}).`);
+  process.exit(2);
+}
 const out = join(root, "out");
 const manifest = join(root, "launcher", "Cargo.toml");
 
@@ -20,13 +28,13 @@ const TARGETS = {
   linux: {
     triple: "x86_64-unknown-linux-gnu",
     binary: "dialog-tool",
-    output: "dialog-tool-linux-x64",
+    output: `dialog-tool-${version}-linux-x64`,
     needs: [],
   },
   windows: {
     triple: "x86_64-pc-windows-gnu",
     binary: "dialog-tool.exe",
-    output: "dialog-tool-windows-x64.exe",
+    output: `dialog-tool-${version}-windows-x64.exe`,
     needs: [
       {
         tool: "x86_64-w64-mingw32-gcc",
@@ -56,7 +64,11 @@ const onPath = (tool) =>
 
 const run = (cmd, args) => {
   console.log(`\n> ${cmd} ${args.join(" ")}`);
-  return spawnSync(cmd, args, { cwd: root, stdio: "inherit" }).status === 0;
+  return spawnSync(cmd, args, {
+    cwd: root,
+    stdio: "inherit",
+    env: { ...process.env, DIALOG_TOOL_VERSION: version },
+  }).status === 0;
 };
 
 if (!run("npm", ["run", "build"])) process.exit(1);

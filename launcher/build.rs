@@ -9,6 +9,8 @@ fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let dist = manifest.join("..").join("dist");
     println!("cargo:rerun-if-changed={}", dist.display());
+    // A new version from package.json (see scripts/dist.mjs) needs a rebuild.
+    println!("cargo:rerun-if-env-changed=DIALOG_TOOL_VERSION");
 
     if !dist.join("index.html").is_file() {
         panic!(

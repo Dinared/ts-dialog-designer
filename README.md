@@ -11,12 +11,12 @@ npm run build
 
 ## Distributable
 
-`npm run dist` builds a single executable per platform into `out/`:
+`npm run dist` builds a single executable per platform into `out/`, named after the `version` in `package.json` (e.g. `dialog-tool-0.1.0-linux-x64`). The launcher also prints that version when it starts:
 
 | File | Runs on |
 |---|---|
-| `out/dialog-tool-linux-x64` | Linux x64 |
-| `out/dialog-tool-windows-x64.exe` | Windows x64 |
+| `out/dialog-tool-<version>-linux-x64` | Linux x64 |
+| `out/dialog-tool-<version>-windows-x64.exe` | Windows x64 |
 
 Each is about 1 MB and needs nothing installed. Running it starts a small local server with the editor built in, on `http://127.0.0.1:47615` (or the next free port up to 47624). It then opens the editor as an app window in Chrome, Edge or Brave, or in the default browser if none of those is found. Folder access needs a Chromium-based browser, so the editor falls back to file downloads in others.
 

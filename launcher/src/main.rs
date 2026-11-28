@@ -21,6 +21,11 @@ use std::time::{Duration, Instant};
 include!(concat!(env!("OUT_DIR"), "/assets.rs"));
 
 const PORTS: std::ops::Range<u16> = 47615..47625;
+/// The editor's version (from package.json, set by `npm run dist`), or the launcher's own when built directly.
+const VERSION: &str = match option_env!("DIALOG_TOOL_VERSION") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};
 const PING_PATH: &str = "/__dialog-tool/ping";
 /// What the ping answers, so a running launcher can be told apart from anything else on the port.
 const PING_REPLY: &str = "dialog-tool";
@@ -62,7 +67,7 @@ fn serve(listener: TcpListener, port: u16) {
     }
 
     let address = url(port);
-    println!("Dialog Tool is running at {address}");
+    println!("Dialog Tool {VERSION} is running at {address}");
     println!("It stops by itself a couple of minutes after the last editor window is closed (or press Ctrl+C).");
     open_browser(&address);
 
