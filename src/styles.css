@@ -238,6 +238,10 @@ select:focus { outline: none; border-color: var(--accent); }
 .files .tree-row.active { background: var(--panel-2); box-shadow: inset 3px 0 0 var(--accent); cursor: default; }
 .files .tree-folder { color: var(--muted); font-weight: 600; }
 .files .tree-folder .name::before { content: "📁 "; font-weight: 400; }
+/* Dialogue files (and the unsaved new one): a file icon, after a spacer where folders have their caret,
+   so file and folder icons at the same depth line up. */
+.files li.tree-row::before { content: ""; width: 10px; flex-shrink: 0; }
+.files li.tree-row .name::before { content: "📄 "; }
 .files .caret { width: 10px; flex-shrink: 0; font-size: 11px; }
 .files .tree-row .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .files .tree-row .tag { font-size: 10.5px; color: var(--warn); }
