@@ -69,6 +69,10 @@ const STORAGE_KEY = "dialog-tool:project";
 const FILE_KEY = "dialog-tool:file";
 /** The sub-folder an unsaved dialogue will be saved into. */
 const FOLDER_KEY = "dialog-tool:folder";
+/** Whether every change is saved to the folder right away ("1") or only on Save. */
+const AUTOSAVE_KEY = "dialog-tool:autosave";
+/** Changes this close together (e.g. while dragging a node or typing) are written in one save. */
+const AUTOSAVE_DELAY = 250;
 const nodeTypes: NodeTypes = { dialogue: DialogueNode };
 const defaultEdgeOptions: DefaultEdgeOptions = {
   type: "smoothstep",
@@ -156,7 +160,8 @@ interface PendingDrop {
 const NODE_WIDTH = 230;
 const INPUT_HANDLE_Y = 16;
 const OUTPUT_HANDLE_Y = 45;
-type Status = { text: string; level: "info" | "warning" | "error" };
+/** `auto`: reported by an auto-save, so the next successful auto-save clears it. */
+type Status = { text: string; level: "info" | "warning" | "error"; auto?: boolean };
 
 export default function App() {
   const initial = useMemo(loadInitial, []);
@@ -266,7 +271,20 @@ export default function App() {
     storageSet(FOLDER_KEY, path);
   };
 
-  const showStatus = (text: string, level: Status["level"] = "info") => setStatus({ text, level });
+  const showStatus = (text: string, level: Status["level"] = "info", auto = false) => setStatus({ text, level, auto });
+
+  const [autosave, setAutosaveState] = useState(() => storageGet(AUTOSAVE_KEY) === "1");
+  const setAutosave = (on: boolean) => {
+    setAutosaveState(on);
+    storageSet(AUTOSAVE_KEY, on ? "1" : null);
+  };
+  /** What auto-save compares: the project and the folder it's saved in. */
+  const autosaveKeyOf = (inFolder: string, snap: string) => `${inFolder}\u0000${snap}`;
+  /**
+   * A state auto-save must leave alone until it changes: one whose save just failed (so it isn't retried in a
+   * loop), or a never-saved dialogue that was only carried into a newly opened folder, not edited.
+   */
+  const autosaveSkip = useRef<string | null>(null);
   useEffect(() => {
     if (status?.level !== "info") return;
     const t = setTimeout(() => setStatus(null), 3000);
@@ -297,7 +315,8 @@ export default function App() {
     setRememberedDir(null);
     rememberFolder(d);
     const file = keepFile ? currentFile : null;
-    if (!keepFile || !(folder === "" || tree.folders.includes(folder))) setFolder("");
+    const nextFolder = !keepFile || !(folder === "" || tree.folders.includes(folder)) ? "" : folder;
+    if (nextFolder !== folder) setFolder("");
     if (file && tree.files.includes(file)) {
       // Compare the autosaved work with what's on disk, so unsaved changes still show as unsaved.
       try {
@@ -308,6 +327,8 @@ export default function App() {
     } else {
       setCurrentFile(null);
       setSavedSnapshot(null);
+      // Opening a folder isn't a change: auto-save writes this dialogue there only once it's edited.
+      autosaveSkip.current = autosaveKeyOf(nextFolder, snapshot);
     }
   };
 
@@ -638,16 +659,23 @@ export default function App() {
   /**
    * Writes `<folder>/<name>.dialog.json` and `<folder>/<name>.ts`. Renaming the dialogue or changing its
    * folder renames / moves both files.
+   *
+   * `auto`: an auto-save. It never asks (an existing file isn't replaced) and only reports problems.
+   * Returns whether it saved; undefined if it couldn't start (no folder, or a save is already running).
    */
-  const saveToFolder = async () => {
-    if (!dir || busy) return;
+  const saveToFolder = async (auto = false): Promise<boolean | undefined> => {
+    if (!dir || busy) return undefined;
     const target = joinPath(folder, jsonNameFor(settings.name));
-    if (
-      target !== currentFile &&
-      files.includes(target) &&
-      !window.confirm(`${target} already exists in ${dir.name}. Replace it (and its .ts)?`)
-    ) {
-      return;
+    if (target !== currentFile && files.includes(target)) {
+      if (auto) {
+        showStatus(
+          `Not auto-saved: ${target} already exists. Rename the dialogue, or Save to replace it.`,
+          "warning",
+          true,
+        );
+        return false;
+      }
+      if (!window.confirm(`${target} already exists in ${dir.name}. Replace it (and its .ts)?`)) return false;
     }
     setBusy(true);
     try {
@@ -669,19 +697,36 @@ export default function App() {
         showStatus(
           `Saved ${target}, but ${tsNameForJson(target)} was not written: fix the ${errors.length} error${errors.length > 1 ? "s" : ""} first.`,
           "warning",
+          auto,
         );
+      } else if (auto) {
+        setStatus((s) => (s?.auto ? null : s));
       } else {
         showStatus(
           `Saved ${target} and ${tsNameForJson(target)}.` +
             (definitions ? ` ${definitions === "created" ? "Created" : "Updated"} ${DEFINITIONS_FILE}.` : ""),
         );
       }
+      return true;
     } catch (err) {
-      showStatus(`Save failed: ${(err as Error).message}`, "error");
+      showStatus(`${auto ? "Auto-save" : "Save"} failed: ${(err as Error).message}`, "error", auto);
+      return false;
     } finally {
       setBusy(false);
     }
   };
+
+  // Auto-save: write every change to the folder as soon as it's made. A change made while a save is running
+  // is written once that save is done (the project is still dirty then).
+  const autosaveKey = autosaveKeyOf(folder, snapshot);
+  useEffect(() => {
+    if (!autosave || !dir || !dirty || busy || autosaveSkip.current === autosaveKey) return;
+    autosaveSkip.current = null;
+    const t = setTimeout(async () => {
+      if ((await saveToFolder(true)) === false) autosaveSkip.current = autosaveKey;
+    }, AUTOSAVE_DELAY);
+    return () => clearTimeout(t);
+  }, [autosave, dir, dirty, busy, autosaveKey]);
 
   /** Writes Definitions.ts to the root of the folder if it's missing or out of date. */
   const ensureDefinitions = async (
@@ -789,9 +834,16 @@ export default function App() {
               {rememberedDir && !dir && <button onClick={reopenFolder}>Reopen {rememberedDir.name}</button>}
               <button onClick={openFolder}>{dir ? "Change folder…" : "Open folder…"}</button>
               <button onClick={() => newProject()}>New</button>
+              <label
+                className="check autosave"
+                title={dir ? "Save every change to the folder as soon as it's made" : "Open a folder first"}
+              >
+                <input type="checkbox" checked={autosave} onChange={(e) => setAutosave(e.target.checked)} />
+                Auto-save
+              </label>
               <button
                 className="primary"
-                onClick={save}
+                onClick={() => save()}
                 disabled={!dir || busy}
                 title={
                   dir
