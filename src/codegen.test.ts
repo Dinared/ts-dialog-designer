@@ -1,10 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { generate, generateDefinitions, toIdentifier, validate } from "./codegen";
+import { generate, generateDefinitions, relativeModule, toIdentifier, validate } from "./codegen";
 import { deserialize, sampleProject } from "./project";
+import type { DEdge, DNode, NodeKind, ProjectSettings } from "./types";
 
 const tsc = resolve(__dirname, "../node_modules/.bin/tsc");
 
@@ -145,7 +147,7 @@ describe("generate", () => {
     // Declared before the dialogue object, which reads it at module load.
     expect(code.indexOf("export const MerchantOffer")).toBeLessThan(code.indexOf("export const merchantIntro"));
     expect(code).toContain(`"${offerLabel}": {\n      type: "label",\n      name: "MerchantOffer",\n      next: "${offer}",`);
-    expect(code).toContain(`"${retry}": {\n      type: "goto",\n      next: MerchantOffer,\n    },`);
+    expect(code).toContain(`"${retry}": {\n      type: "goto",\n      next: () => {\n        return MerchantOffer;\n      },\n    },`);
     expect(code).toContain(`"${greeting}": {`);
     expect(code).toMatch(new RegExp(`return \\["Come back when you have 10 gold."\\];\\n\\s+\\},\\n\\s+next: "${retry}"`));
   });
@@ -155,7 +157,7 @@ describe("generate", () => {
     const problems = validate(settings, ns, edges);
     expect(problems.filter((p) => p.level === "error")).toEqual([]);
     const code = generate(settings, ns, edges);
-    expect(code).toContain("next: TownSquareStart,");
+    expect(code).toMatch(/next: \(\) => \{\n\s+return TownSquareStart;\n\s+\},/);
     expect(typecheck(TARGET_PROJECT + "\ndeclare const TownSquareStart: string;\n" + code)).toBe("");
   });
 
@@ -201,8 +203,8 @@ describe("generate", () => {
     const code = generate(settings, nodes, edges);
     expect(code).toContain('import type { Dialogue } from "./Definitions";');
     expect(code).not.toContain("interface Dialogue");
-    expect(generate(settings, nodes, edges, 1)).toContain('import type { Dialogue } from "../Definitions";');
-    expect(generate(settings, nodes, edges, 3)).toContain('import type { Dialogue } from "../../../Definitions";');
+    expect(generate(settings, nodes, edges, "sub0")).toContain('import type { Dialogue } from "../Definitions";');
+    expect(generate(settings, nodes, edges, "sub0/sub1/sub2")).toContain('import type { Dialogue } from "../../../Definitions";');
   });
 
   it("generates a Definitions.ts that type-checks on its own", () => {
@@ -218,10 +220,10 @@ describe("generate", () => {
 
   it("adds a ../ to the Main import for every sub-folder level", () => {
     expect(generate(settings, nodes, edges)).toMatch(/^import \* as Main from "\.\.\/Main";\n/);
-    expect(generate(settings, nodes, edges, 0)).toMatch(/^import \* as Main from "\.\.\/Main";\n/);
-    expect(generate(settings, nodes, edges, 1)).toMatch(/^import \* as Main from "\.\.\/\.\.\/Main";\n/);
-    expect(generate(settings, nodes, edges, 3)).toMatch(/^import \* as Main from "(\.\.\/){4}Main";\n/);
-    const nested = TARGET_PROJECT + "\n" + generate(settings, nodes, edges, 2);
+    expect(generate(settings, nodes, edges, "")).toMatch(/^import \* as Main from "\.\.\/Main";\n/);
+    expect(generate(settings, nodes, edges, "sub0")).toMatch(/^import \* as Main from "\.\.\/\.\.\/Main";\n/);
+    expect(generate(settings, nodes, edges, "sub0/sub1/sub2")).toMatch(/^import \* as Main from "(\.\.\/){4}Main";\n/);
+    const nested = TARGET_PROJECT + "\n" + generate(settings, nodes, edges, "sub0/sub1");
     expect(typecheck(nested, MAIN_MODULE, 2)).toBe("");
     expect(typecheck(nested, MAIN_MODULE, 1)).toContain("Cannot find module '../../../Main'");
   });
@@ -256,4 +258,144 @@ describe("toIdentifier", () => {
     expect(toIdentifier("2nd quest")).toBe("_2ndQuest");
     expect(toIdentifier("  ")).toBe("dialogue");
   });
+});
+
+describe("gotos into other dialogues", () => {
+  const node = (id: string, kind: NodeKind, content: string, file?: string): DNode => ({
+    id,
+    type: "dialogue",
+    position: { x: 0, y: 0 },
+    data: { kind, content, items: kind === "text" ? [{ id: `${id}-l`, content: "Hi" }] : [], ...(file ? { file } : {}) },
+  });
+  const edge = (source: string, target: string): DEdge => ({ id: `${source}-${target}`, source, sourceHandle: "next", target });
+  const settingsFor = (name: string, startNodeId: string): ProjectSettings => ({ name, header: "", startNodeId });
+
+  // A (root) and B (in npcs/) jump into each other: an import cycle.
+  const ids = {
+    aLabel: "a1000000-0000-4000-8000-000000000000",
+    aText: "a2000000-0000-4000-8000-000000000000",
+    aGoto: "a3000000-0000-4000-8000-000000000000",
+    bLabel: "b1000000-0000-4000-8000-000000000000",
+    bText: "b2000000-0000-4000-8000-000000000000",
+    bGoto: "b3000000-0000-4000-8000-000000000000",
+  };
+  const a = {
+    settings: settingsFor("Dialogue A", ids.aLabel),
+    nodes: [node(ids.aLabel, "label", "AStart"), node(ids.aText, "text", ""), node(ids.aGoto, "goto", "BStart", "npcs/B.dialog.json")],
+    edges: [edge(ids.aLabel, ids.aText), edge(ids.aText, ids.aGoto)],
+  };
+  const b = {
+    settings: settingsFor("Dialogue B", ids.bLabel),
+    nodes: [node(ids.bLabel, "label", "BStart"), node(ids.bText, "text", ""), node(ids.bGoto, "goto", "AStart", "Dialogue_A.dialog.json")],
+    edges: [edge(ids.bLabel, ids.bText), edge(ids.bText, ids.bGoto)],
+  };
+  const codeA = generate(a.settings, a.nodes, a.edges, "");
+  const codeB = generate(b.settings, b.nodes, b.edges, "npcs");
+  // C starts B from its first node: a goto with a dialogue but no label.
+  const c = {
+    settings: settingsFor("Dialogue C", ids.aLabel),
+    nodes: [node(ids.aLabel, "label", "CStart"), node(ids.aGoto, "goto", "", "npcs/B.dialog.json")],
+    edges: [edge(ids.aLabel, ids.aGoto)],
+  };
+  // What the folder knows about B: it's exported as `dialogueB` (from its name, "Dialogue B").
+  const folderIndex = new Map([["npcs/B.dialog.json", { constName: "dialogueB", labels: ["BStart"] }]]);
+  const codeC = generate(c.settings, c.nodes, c.edges, "", folderIndex);
+
+  it("can jump to another dialogue without a label", () => {
+    expect(codeC).toContain('import * as B from "./npcs/B";');
+    expect(codeC).toMatch(/next: \(\) => \{\n\s+return B\.dialogueB;\n\s+\},/);
+    expect(validate(c.settings, c.nodes, c.edges, folderIndex)).toEqual([]);
+    // Its exported name comes from the folder: without B there, it can't be named.
+    expect(validate(c.settings, c.nodes, c.edges, new Map()).map((p) => p.message)).toEqual([
+      expect.stringContaining("its exported name is unknown"),
+    ]);
+    expect(generate(c.settings, c.nodes, c.edges, "")).toContain("// TODO: npcs/B.dialog.json not found");
+    // Without a dialogue, a goto still needs a label.
+    const local = [node(ids.aLabel, "label", "CStart"), node(ids.aGoto, "goto", "")];
+    expect(validate(c.settings, local, c.edges).map((p) => p.message)).toEqual([
+      expect.stringContaining("target label is empty"),
+    ]);
+  });
+
+  it("computes import paths relative to the importing file's folder", () => {
+    expect(relativeModule("", "B.dialog.json")).toBe("./B");
+    expect(relativeModule("", "npcs/B.dialog.json")).toBe("./npcs/B");
+    expect(relativeModule("npcs", "A.dialog.json")).toBe("../A");
+    expect(relativeModule("npcs", "npcs/B.dialog.json")).toBe("./B");
+    expect(relativeModule("npcs/town", "npcs/forest/C.dialog.json")).toBe("../forest/C");
+    expect(relativeModule("a/b", "c/D.dialog.json")).toBe("../../c/D");
+  });
+
+  it("imports the other dialogue and reads its label lazily", () => {
+    expect(codeA).toContain('import * as B from "./npcs/B";');
+    expect(codeA).toMatch(/next: \(\) => \{\n\s+return B\.BStart;\n\s+\},/);
+    expect(codeB).toContain('import * as Dialogue_A from "../Dialogue_A";');
+    expect(codeB).toContain("return Dialogue_A.AStart;");
+    // Gotos within the dialogue are unchanged.
+    expect(generate(settings0(), [node(ids.aLabel, "label", "X"), node(ids.aGoto, "goto", "X")], [])).toMatch(
+      /next: \(\) => \{\n\s+return X;\n\s+\},/,
+    );
+  });
+
+  it("gives the import a name nothing else in the file uses", () => {
+    const ns = [
+      node(ids.aLabel, "label", "B"),
+      node(ids.aGoto, "goto", "BStart", "npcs/B.dialog.json"),
+      node(ids.bGoto, "goto", "BStart", "town/B.dialog.json"),
+    ];
+    const code = generate(settingsFor("Main", ids.aLabel), ns, []);
+    expect(code).toContain('import * as B_2 from "./npcs/B";');
+    expect(code).toContain('import * as B_3 from "./town/B";');
+  });
+
+  it("checks gotos against the other dialogues' labels", () => {
+    const others = folderIndex;
+    const messages = (file: string, label: string) =>
+      validate(a.settings, [a.nodes[0], a.nodes[1], node(ids.aGoto, "goto", label, file)], a.edges, others).map((p) => p.message);
+    expect(messages("npcs/B.dialog.json", "BStart")).toEqual([]);
+    expect(messages("npcs/B.dialog.json", "Nope")).toEqual([expect.stringContaining('has no label "Nope"')]);
+    expect(messages("gone/C.dialog.json", "BStart")).toEqual([expect.stringContaining("isn't in the folder")]);
+    // A label here with the same name as the one in the other file is fine: they don't collide.
+    const sameName = [
+      node(ids.aLabel, "label", "AStart"),
+      node(ids.aGoto, "goto", "Shared", "npcs/B.dialog.json"),
+      node(ids.bLabel, "label", "Shared"),
+    ];
+    const index = new Map([["npcs/B.dialog.json", { constName: "dialogueB", labels: ["Shared"] }]]);
+    expect(validate(a.settings, sameName, [edge(ids.aLabel, ids.aGoto)], index)).toEqual([]);
+  });
+
+  it("type-checks and runs when two dialogues import each other", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "dialog-tool-cycle-"));
+    try {
+      writeFileSync(join(dir, "Main.ts"), MAIN_MODULE);
+      mkdirSync(join(dir, "dialogues", "npcs"), { recursive: true });
+      writeFileSync(join(dir, "dialogues", "Definitions.ts"), generateDefinitions());
+      writeFileSync(join(dir, "dialogues", "Dialogue_A.ts"), codeA);
+      writeFileSync(join(dir, "dialogues", "npcs", "B.ts"), codeB);
+      writeFileSync(join(dir, "dialogues", "C.ts"), codeC);
+      try {
+        execFileSync(tsc, ["--noEmit", "--strict", "--target", "ES2022", "--module", "ESNext", "--moduleResolution", "bundler", "dialogues/Dialogue_A.ts", "dialogues/npcs/B.ts", "dialogues/C.ts"], { cwd: dir, encoding: "utf8" });
+      } catch (err) {
+        expect((err as { stdout?: string }).stdout).toBe("");
+      }
+      // Load the cycle for real: whichever module loads first must not read the other's label too early.
+      const modA = await import(/* @vite-ignore */ pathToFileURL(join(dir, "dialogues", "Dialogue_A.ts")).href);
+      const modB = await import(/* @vite-ignore */ pathToFileURL(join(dir, "dialogues", "npcs", "B.ts")).href);
+      const modC = await import(/* @vite-ignore */ pathToFileURL(join(dir, "dialogues", "C.ts")).href);
+      expect(modA.dialogueA.nodes[ids.aGoto].next()).toBe(ids.bLabel);
+      expect(modB.dialogueB.nodes[ids.bGoto].next()).toBe(ids.aLabel);
+      // A goto with no label returns the whole other dialogue: its exported const.
+      expect(modC.dialogueC.nodes[ids.aGoto].next()).toBe(modB.dialogueB);
+      expect(modA.dialogueA.nodes[ids.aGoto].type).toBe("goto");
+      // The dialogue is exported once, as a named const.
+      expect(Object.keys(modB).sort()).toEqual(["BStart", "dialogueB"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  function settings0(): ProjectSettings {
+    return settingsFor("Solo", ids.aLabel);
+  }
 });

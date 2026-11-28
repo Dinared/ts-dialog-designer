@@ -20,16 +20,23 @@ import Inspector from "./components/Inspector";
 import ProjectPanel from "./components/ProjectPanel";
 import FileTree from "./components/FileTree";
 import NodeTypeMenu from "./components/NodeTypeMenu";
-import { DEFINITIONS_FILE, fileNameFor, generate, generateDefinitions, validate } from "./codegen";
+import {
+  DEFINITIONS_FILE,
+  fileNameFor,
+  generate,
+  generateDefinitions,
+  validate,
+  type DialogueIndex,
+} from "./codegen";
 import { defaultSettings, deserialize, makeNode, sampleProject, serialize, uid } from "./project";
 import {
   createFolder,
-  depthOf,
   dirOf,
   ensurePermission,
   joinPath,
   jsonNameFor,
   pickFolder,
+  readDialogueIndex,
   recallFolder,
   readText,
   rememberFolder,
@@ -237,11 +244,15 @@ export default function App() {
     return () => clearTimeout(t);
   }, [status]);
 
+  /** Every dialogue in the folder (exported name, labels), for gotos into other dialogues. */
+  const [dialogueIndex, setDialogueIndex] = useState<DialogueIndex>(new Map());
+
   const refreshFiles = async (d = dir) => {
     if (!d) return;
     const tree = await scanFolder(d);
     setFiles(tree.files);
     setFolders(tree.folders);
+    setDialogueIndex(await readDialogueIndex(d, tree.files));
     return tree;
   };
 
@@ -309,6 +320,7 @@ export default function App() {
     setDir(null);
     setFiles([]);
     setFolders([]);
+    setDialogueIndex(new Map());
     setCurrentFile(null);
     setFolder("");
     setSavedSnapshot(null);
@@ -358,11 +370,22 @@ export default function App() {
     else setTab((t) => (t === "node" ? "project" : t));
   }, [selectedId]);
 
-  const problems = useMemo(() => validate(settings, nodes, edges), [settings, nodes, edges]);
+  // The other dialogues a goto can jump into (not this one: its own labels are reached without a file).
+  const otherDialogues = useMemo<DialogueIndex | undefined>(() => {
+    if (!dir) return undefined;
+    const others = new Map(dialogueIndex);
+    if (currentFile) others.delete(currentFile);
+    return others;
+  }, [dir, dialogueIndex, currentFile]);
+
+  const problems = useMemo(
+    () => validate(settings, nodes, edges, otherDialogues),
+    [settings, nodes, edges, otherDialogues],
+  );
   const errors = problems.filter((p) => p.level === "error");
   const code = useMemo(
-    () => (tab === "code" ? generate(settings, nodes, edges, depthOf(folder)) : ""),
-    [tab, settings, nodes, edges, folder],
+    () => (tab === "code" ? generate(settings, nodes, edges, folder, otherDialogues) : ""),
+    [tab, settings, nodes, edges, folder, otherDialogues],
   );
 
   const patchSettings = (patch: Partial<ProjectSettings>) => setSettings((s) => ({ ...s, ...patch }));
@@ -517,7 +540,7 @@ export default function App() {
       await writeText(dir, target, json);
       let definitions: "created" | "updated" | null = null;
       if (errors.length === 0) {
-        await writeText(dir, tsNameForJson(target), generate(settings, nodes, edges, depthOf(folder)));
+        await writeText(dir, tsNameForJson(target), generate(settings, nodes, edges, folder, otherDialogues));
         definitions = await ensureDefinitions(dir);
       }
       if (currentFile && currentFile !== target) {
@@ -756,9 +779,10 @@ export default function App() {
                 node={selectedNode}
                 isStart={settings.startNodeId === selectedNode.id}
                 labelNames={[...labelIds.keys()]}
+                otherDialogues={otherDialogues}
                 onJumpToLabel={(() => {
-                  const target =
-                    selectedNode.data.kind === "goto" ? labelIds.get(selectedNode.data.content.trim()) : undefined;
+                  const { kind, content, file } = selectedNode.data;
+                  const target = kind === "goto" && !file ? labelIds.get(content.trim()) : undefined;
                   return target ? () => focusNode(target) : undefined;
                 })()}
                 onChange={(patch) => updateNode(selectedNode.id, patch)}

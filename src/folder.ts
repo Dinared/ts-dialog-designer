@@ -4,7 +4,8 @@
  * its `<base>.ts` export next to it. Files and folders are addressed by "/"-separated paths relative to
  * the opened folder, e.g. "npcs/merchant/Merchant_intro.dialog.json"; "" is the opened folder itself.
  */
-import { fileNameFor } from "./codegen";
+import { fileNameFor, toIdentifier, type DialogueIndex } from "./codegen";
+import { defaultSettings } from "./project";
 
 declare global {
   interface Window {
@@ -100,6 +101,34 @@ export async function scanFolder(root: FileSystemDirectoryHandle): Promise<Folde
   tree.files.sort(byName);
   tree.folders.sort(byName);
   return tree;
+}
+
+/**
+ * What gotos into other dialogues need to know about each dialogue in `files`: the const it's exported as and
+ * its label names. Files that can't be read or parsed are left out.
+ */
+export async function readDialogueIndex(root: FileSystemDirectoryHandle, files: string[]): Promise<DialogueIndex> {
+  const index: DialogueIndex = new Map();
+  await Promise.all(
+    files.map(async (path) => {
+      try {
+        const raw = JSON.parse(await readText(root, path)) as {
+          settings?: { name?: string };
+          nodes?: { data?: { kind?: string; content?: string } }[];
+        };
+        const labels = (raw.nodes ?? [])
+          .filter((n) => n.data?.kind === "label" && n.data.content?.trim())
+          .map((n) => n.data!.content!.trim());
+        index.set(path, {
+          constName: toIdentifier(raw.settings?.name ?? defaultSettings().name),
+          labels: [...new Set(labels)].sort((a, b) => a.localeCompare(b)),
+        });
+      } catch {
+        /* unreadable: not offered as a goto target */
+      }
+    }),
+  );
+  return index;
 }
 
 export async function createFolder(root: FileSystemDirectoryHandle, path: string): Promise<void> {

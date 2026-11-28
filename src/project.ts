@@ -83,7 +83,9 @@ export function deserialize(raw: unknown): { settings: ProjectSettings; nodes: D
             : kind === "branch"
               ? // Conditions are single-line; older files could have line breaks in them.
                 { kind, content: "", items: (items ?? []).map((it) => ({ ...it, content: singleLine(it.content ?? "") })) }
-              : { kind, content: content ?? "", items: items ?? [] },
+              : kind === "goto" && n.data.file
+                ? { kind, content: content ?? "", items: items ?? [], file: n.data.file }
+                : { kind, content: content ?? "", items: items ?? [] },
       };
     }),
     edges: file.edges.map((e) => ({ ...e, source: mapId(e.source), target: mapId(e.target) })),

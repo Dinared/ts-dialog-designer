@@ -44,6 +44,58 @@ export const DEFINITIONS_FILE = "Definitions.ts";
 export const definitionsImport = (depth = 0) =>
   `import type { Dialogue } from "${depth ? "../".repeat(depth) : "./"}${DEFINITIONS_FILE.replace(/\.ts$/, "")}";`;
 
+/** How many folders deep `folder` is below the opened folder ("" -> 0, "a/b" -> 2). */
+const folderDepth = (folder: string) => folder.split("/").filter(Boolean).length;
+
+/**
+ * The module specifier that imports the export of the dialogue at `targetJson` (a `.dialog.json` path relative
+ * to the opened folder) from a file in `fromFolder`. ("npcs", "town/Mayor.dialog.json") -> "../town/Mayor"
+ */
+export function relativeModule(fromFolder: string, targetJson: string): string {
+  const from = fromFolder.split("/").filter(Boolean);
+  const to = targetJson.replace(/\.dialog\.json$/, "").split("/").filter(Boolean);
+  let common = 0;
+  while (common < from.length && common < to.length - 1 && from[common] === to[common]) common++;
+  const up = from.length - common;
+  return (up ? "../".repeat(up) : "./") + to.slice(common).join("/");
+}
+
+/** "npcs/Merchant intro.dialog.json" -> "Merchant_intro": the namespace another dialogue's labels come in as. */
+function namespaceFor(targetJson: string): string {
+  const base = targetJson.slice(targetJson.lastIndexOf("/") + 1).replace(/\.dialog\.json$/, "");
+  let id = base.replace(/[^A-Za-z0-9_$]+/g, "_") || "dialogue";
+  if (/^[0-9]/.test(id)) id = "_" + id;
+  return id;
+}
+
+/** The other dialogues this one's gotos jump into, each with the namespace it's imported as. */
+function crossFileImports(settings: ProjectSettings, nodes: DNode[]): Map<string, string> {
+  const taken = new Set([
+    ...IMPORTED_NAMES,
+    toIdentifier(settings.name),
+    ...nodes.filter((n) => n.data.kind === "label").map((n) => n.data.content.trim()),
+  ]);
+  const files = [...new Set(nodes.filter((n) => n.data.kind === "goto" && n.data.file).map((n) => n.data.file!))].sort();
+  const result = new Map<string, string>();
+  for (const file of files) {
+    const base = namespaceFor(file);
+    let ns = RESERVED.has(base) ? base + "_" : base;
+    for (let i = 2; taken.has(ns); i++) ns = `${base}_${i}`;
+    taken.add(ns);
+    result.set(file, ns);
+  }
+  return result;
+}
+
+/** What the folder says about one of its dialogues: the const it's exported as, and its label names. */
+export interface DialogueInfo {
+  constName: string;
+  labels: string[];
+}
+
+/** The dialogues of a folder, by the path of their `.dialog.json`. */
+export type DialogueIndex = Map<string, DialogueInfo>;
+
 /** Names every exported file already has in scope through its imports. */
 const IMPORTED_NAMES = ["Main", "Dialogue"];
 
@@ -76,7 +128,10 @@ export function describeNode(n: DNode): string {
   return `${KINDS[n.data.kind].label} node ${n.id.slice(0, 8)}`;
 }
 
-export function validate(settings: ProjectSettings, nodes: DNode[], edges: DEdge[]): Problem[] {
+/**
+ * `others`: the other dialogues in the folder, when there is one. Gotos into other files are checked against it.
+ */
+export function validate(settings: ProjectSettings, nodes: DNode[], edges: DEdge[], others?: DialogueIndex): Problem[] {
   const problems: Problem[] = [];
   if (nodes.length === 0) {
     problems.push({ level: "error", message: "The dialogue has no nodes." });
@@ -104,8 +159,24 @@ export function validate(settings: ProjectSettings, nodes: DNode[], edges: DEdge
       }
     }
     if (n.data.kind === "goto") {
-      const bad = identifierProblem(name);
+      const file = n.data.file;
+      // A goto into another dialogue may leave the label out: it then starts that dialogue from its first node.
+      const bad = file && !name ? null : identifierProblem(name);
       if (bad) problems.push({ level: "error", message: `${label}: target label ${bad}.`, nodeId: n.id });
+      if (file && !name && !others?.has(file)) {
+        // Starting a dialogue refers to its exported const, whose name comes from that dialogue's file.
+        problems.push({
+          level: "error",
+          message: `${label} starts ${file}, which isn't in the folder, so its exported name is unknown.`,
+          nodeId: n.id,
+        });
+      } else if (file && others) {
+        if (!others.has(file)) {
+          problems.push({ level: "warning", message: `${label} jumps into ${file}, which isn't in the folder.`, nodeId: n.id });
+        } else if (name && !bad && !others.get(file)!.labels.includes(name)) {
+          problems.push({ level: "warning", message: `${label}: ${file} has no label "${name}".`, nodeId: n.id });
+        }
+      }
     }
     if (n.data.kind === "text") {
       if (n.data.items.length === 0) {
@@ -138,7 +209,8 @@ export function validate(settings: ProjectSettings, nodes: DNode[], edges: DEdge
     const queue = [...roots];
     const gotoTarget = (id: string) => {
       const n = nodes.find((x) => x.id === id);
-      return n?.data.kind === "goto" ? labelOwners.get(n.data.content.trim()) : undefined;
+      // A goto into another file leaves this dialogue, even if a label here has the same name.
+      return n?.data.kind === "goto" && !n.data.file ? labelOwners.get(n.data.content.trim()) : undefined;
     };
     while (queue.length) {
       const id = queue.shift()!;
@@ -238,8 +310,12 @@ export interface DialogueLabelNode {
 
 export interface DialogueGotoNode {
   type: "goto";
-  /** The id held by the target label's const. */
-  next: DialogueNodeId;
+  /**
+   * Where to jump: a label (the id its const holds), or a whole dialogue (start it at its firstNode).
+   * Called when the jump is taken; dialogues that jump into each other import each other, and only then are
+   * both sure to be loaded.
+   */
+  next: () => Dialogue | DialogueNodeId;
 }
 
 export type DialogueNode =
@@ -264,8 +340,20 @@ export function generateDefinitions(): string {
   return [mainImport(0), "", "// Generated by dialog-tool. Do not edit by hand.", "", typeDefinitions()].join("\n");
 }
 
-/** `depth`: how many sub-folders below the dialogue folder the file is saved in (0 = the folder itself). */
-export function generate(settings: ProjectSettings, nodes: DNode[], edges: DEdge[], depth = 0): string {
+/**
+ * `folder`: the sub-folder of the dialogue folder the file is saved in ("" = the folder itself, "npcs/town" =
+ * two levels down). Imports of Main, Definitions and other dialogues are relative to it.
+ * `others`: the other dialogues in the folder; a goto that starts one returns its exported const.
+ */
+export function generate(
+  settings: ProjectSettings,
+  nodes: DNode[],
+  edges: DEdge[],
+  folder = "",
+  others?: DialogueIndex,
+): string {
+  const depth = folderDepth(folder);
+  const imports = crossFileImports(settings, nodes);
   const ids = new Set(nodes.map((n) => n.id));
   const next = (nodeId: string, handle: string): string => {
     const e = edges.find((ed) => ed.source === nodeId && (ed.sourceHandle ?? NEXT_HANDLE) === handle);
@@ -335,10 +423,24 @@ export function generate(settings: ProjectSettings, nodes: DNode[], edges: DEdge
         lines.push(`${i3}name: ${JSON.stringify(content.trim())},`);
         lines.push(`${i3}next: ${next(n.id, NEXT_HANDLE)},`);
         break;
-      case "goto":
-        // The label's const, unquoted: it may be defined in this file or imported from another one.
-        lines.push(`${i3}next: ${content.trim() || "null"},`);
+      case "goto": {
+        // `next` is a function, so it's evaluated only when the jump is taken: dialogues that jump into each
+        // other import each other, and while such a cycle loads, one module isn't initialized yet.
+        const name = content.trim();
+        const file = n.data.file;
+        const ns = file ? imports.get(file) : undefined;
+        const dialogueConst = file ? others?.get(file)?.constName : undefined;
+        const target = ns
+          ? name
+            ? `${ns}.${name}` // a label of the other dialogue
+            : dialogueConst && `${ns}.${dialogueConst}` // the other dialogue itself, from its first node
+          : name; // the label's const: defined in this file, or brought into scope by the file header
+        const body = target
+          ? `${i4}return ${target};`
+          : `${i4}return undefined as never; // TODO: ${file && !name ? `${file} not found` : "no target label"}`;
+        lines.push(`${i3}next: ${fn(body, i3)},`);
         break;
+      }
     }
     lines.push(`${i2}},`);
     return lines.join("\n");
@@ -349,6 +451,7 @@ export function generate(settings: ProjectSettings, nodes: DNode[], edges: DEdge
   const out: string[] = [
     mainImport(depth),
     definitionsImport(depth),
+    ...[...imports].map(([file, ns]) => `import * as ${ns} from ${JSON.stringify(relativeModule(folder, file))};`),
     "",
     "// Generated by dialog-tool. Do not edit by hand.",
     "",
@@ -368,8 +471,6 @@ export function generate(settings: ProjectSettings, nodes: DNode[], edges: DEdge
     ...nodeBlocks,
     `${IND}},`,
     `};`,
-    "",
-    `export default ${constName};`,
     "",
   );
   return out.join("\n");

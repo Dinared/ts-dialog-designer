@@ -340,3 +340,6 @@ body.resizing { cursor: col-resize; user-select: none; }
   cursor: pointer;
 }
 .dnode-body .goto-jump:hover { border-color: var(--kind); }
+/* A goto into another dialogue: that dialogue's name above the label. */
+.dnode-body .goto-file { display: block; font-size: 10.5px; color: var(--muted); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+.dnode-body .goto-file::before { content: "📄 "; }

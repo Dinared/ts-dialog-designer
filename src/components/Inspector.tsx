@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type ClipboardEvent, type KeyboardEvent } from "react";
-import { identifierProblem } from "../codegen";
+import { identifierProblem, type DialogueIndex } from "../codegen";
 import { uid } from "../project";
 import { KINDS, isMulti, singleLine, type DNode, type DialogueNodeData, type NodeItem } from "../types";
 
@@ -8,6 +8,11 @@ interface Props {
   isStart: boolean;
   /** Label names defined in this dialogue, offered as goto targets. */
   labelNames: string[];
+  /**
+   * When working in a folder: the other dialogues in it (path -> label names), offered as goto targets.
+   * Undefined without a folder, where gotos can only name labels.
+   */
+  otherDialogues?: DialogueIndex;
   /** For a goto whose label is in this dialogue: selects and shows that label node. */
   onJumpToLabel?: () => void;
   onChange: (patch: Partial<DialogueNodeData>) => void;
@@ -22,13 +27,14 @@ const HINTS: Record<DialogueNodeData["kind"], string> = {
   branch: "Each condition is a single-line expression, returned from a function as a boolean. The first one that's true is taken; otherwise the fallback output is used.",
   choice: "Each choice text is returned from a function as a string. The player picks one.",
   label: "A named entry point. The name is exported as a const holding this node's id, so gotos here or in other files can jump to it. Flow continues through its output.",
-  goto: "Jumps to a label by name. The label may live in another file, as long as its const is in scope there (e.g. imported in the file header).",
+  goto: "Jumps to a label by name, in this dialogue or in another dialogue of the folder (which then gets imported), or to the start of another dialogue. A label from elsewhere also works if its const is in scope, e.g. imported in the file header.",
 };
 
 export default function Inspector({
   node,
   isStart,
   labelNames,
+  otherDialogues,
   onJumpToLabel,
   onChange,
   onSetStart,
@@ -78,7 +84,11 @@ export default function Inspector({
   const meta = KINDS[kind];
   const codeish = kind !== "text" && kind !== "choice";
   const isName = kind === "label" || kind === "goto";
-  const nameProblem = isName ? identifierProblem(content.trim()) : null;
+  /** A goto into another dialogue with no label starts that dialogue from its first node. */
+  const startsDialogue = kind === "goto" && !!node.data.file && !content.trim();
+  const nameProblem = isName && !startsDialogue ? identifierProblem(content.trim()) : null;
+  /** The labels a goto can pick from: this dialogue's, or those of the dialogue it jumps into. */
+  const targetLabels = node.data.file ? (otherDialogues?.get(node.data.file)?.labels ?? []) : labelNames;
 
   const setItems = (next: NodeItem[]) => onChange({ items: next });
   const move = (i: number, d: number) => {
@@ -102,6 +112,32 @@ export default function Inspector({
         <code className="node-id">{node.id}</code>
       </div>
 
+      {kind === "goto" && otherDialogues && (
+        <label className="field">
+          <span>Target dialogue</span>
+          <select
+            value={node.data.file ?? ""}
+            onChange={(e) => onChange({ file: e.target.value || undefined })}
+          >
+            <option value="">This dialogue</option>
+            {node.data.file && !otherDialogues.has(node.data.file) && (
+              <option value={node.data.file}>{node.data.file} (not found)</option>
+            )}
+            {[...otherDialogues.keys()].map((path) => (
+              <option key={path} value={path}>
+                {path.replace(/\.dialog\.json$/, "")}
+              </option>
+            ))}
+          </select>
+          {node.data.file && (
+            <small className="muted">
+              Its export is imported into this one. The goto jumps to the label below, or, with no label, to the
+              start of that dialogue.
+            </small>
+          )}
+        </label>
+      )}
+
       {isName && (
         <label className="field">
           <span>{kind === "label" ? "Label name" : "Target label"}</span>
@@ -109,7 +145,7 @@ export default function Inspector({
             <input
               className={`code${nameProblem ? " invalid" : ""}`}
               value={content}
-              placeholder={meta.placeholder}
+              placeholder={startsDialogue ? "(start of the dialogue)" : meta.placeholder}
               spellCheck={false}
               list={kind === "goto" ? "label-names" : undefined}
               onChange={(e) => onChange({ content: e.target.value })}
@@ -128,12 +164,19 @@ export default function Inspector({
           </div>
           {kind === "goto" && (
             <datalist id="label-names">
-              {labelNames.map((l) => <option key={l} value={l} />)}
+              {targetLabels.map((l) => <option key={l} value={l} />)}
             </datalist>
           )}
           {nameProblem && <small className="error-text">Name {nameProblem}.</small>}
-          {kind === "goto" && !nameProblem && !labelNames.includes(content.trim()) && (
-            <small className="muted">Not defined in this dialogue. It must exist in the final project.</small>
+          {startsDialogue && <small className="muted">Starts the dialogue from its first node.</small>}
+          {kind === "goto" && !startsDialogue && !nameProblem && !targetLabels.includes(content.trim()) && (
+            <small className="muted">
+              {node.data.file
+                ? otherDialogues?.has(node.data.file)
+                  ? `${node.data.file} has no label with this name.`
+                  : `${node.data.file} isn't in the folder.`
+                : "Not defined in this dialogue. It must exist in the final project."}
+            </small>
           )}
         </label>
       )}

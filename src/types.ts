@@ -14,6 +14,11 @@ export interface DialogueNodeData extends Record<string, unknown> {
   content: string;
   /** Entries for branch / choice nodes (one output each), and the lines of a text node (single-line). */
   items: NodeItem[];
+  /**
+   * Goto nodes only: the other dialogue the target label is in, as the path of its `.dialog.json` relative to
+   * the opened folder. Absent: the label is in this dialogue (or brought into scope by the file header).
+   */
+  file?: string;
 }
 
 export type DNode = Node<DialogueNodeData, "dialogue">;

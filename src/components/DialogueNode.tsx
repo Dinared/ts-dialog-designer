@@ -18,7 +18,8 @@ function preview(text: string, fallback: string) {
 function DialogueNodeView({ id, data, selected }: NodeProps<DNode>) {
   const startId = useContext(StartNodeContext);
   const goto = useContext(GotoContext);
-  const gotoTarget = data.kind === "goto" ? goto.labels.get(data.content.trim()) : undefined;
+  // Only a goto within this dialogue can jump on the canvas.
+  const gotoTarget = data.kind === "goto" && !data.file ? goto.labels.get(data.content.trim()) : undefined;
   const updateInternals = useUpdateNodeInternals();
   const handleIds = data.items.map((i) => i.id).join(",");
 
@@ -61,7 +62,14 @@ function DialogueNodeView({ id, data, selected }: NodeProps<DNode>) {
         </div>
       ) : data.kind === "goto" ? (
         <div className="dnode-body code">
-          <span className="goto">→ {data.content.trim() || <span className="muted">(no label)</span>}</span>
+          {data.file && (
+            <span className="goto-file" title={data.file}>
+              {data.file.slice(data.file.lastIndexOf("/") + 1).replace(/\.dialog\.json$/, "")}
+            </span>
+          )}
+          <span className="goto">
+            → {data.content.trim() || <span className="muted">{data.file ? "(start)" : "(no label)"}</span>}
+          </span>
           {gotoTarget && (
             <button
               className="goto-jump nodrag"
