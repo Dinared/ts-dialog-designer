@@ -1,7 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, type ClipboardEvent, type KeyboardEvent } from "react";
 import { identifierProblem } from "../codegen";
 import { uid } from "../project";
-import { KINDS, isMulti, type DNode, type DialogueNodeData, type NodeItem } from "../types";
+import { KINDS, isMulti, singleLine, type DNode, type DialogueNodeData, type NodeItem } from "../types";
 
 interface Props {
   node: DNode;
@@ -16,7 +16,7 @@ interface Props {
 const HINTS: Record<DialogueNodeData["kind"], string> = {
   script: "Statements run as the body of a function.",
   image: "The name of an image exported by Main (not quoted), e.g. HeroSmiling. Exported as Main.<name>, returned as Main.AssetImage.",
-  text: "Returned from a function as a string.",
+  text: "Lines of text, returned from a function as an array of strings. Enter starts a new line; Backspace at the start of a line joins it to the previous one.",
   branch: "Each condition is returned from a function as a boolean. The first one that's true is taken; otherwise the fallback output is used.",
   choice: "Each choice text is returned from a function as a string. The player picks one.",
   label: "A named entry point. The name is exported as a const holding this node's id, so gotos here or in other files can jump to it. Flow continues through its output.",
@@ -48,7 +48,7 @@ export default function Inspector({
   }, []);
 
   // Esc hands the keyboard back to the canvas, so Delete / Backspace delete the node again.
-  const onKeyDown = (e: React.KeyboardEvent) => {
+  const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === "Escape" && (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)) {
       e.target.blur();
     }
@@ -105,7 +105,9 @@ export default function Inspector({
         </label>
       )}
 
-      {!isMulti(kind) && !isName && (
+      {kind === "text" && <TextLines lines={items} onChange={(next) => onChange({ items: next })} />}
+
+      {!isMulti(kind) && !isName && kind !== "text" && (
         <label className="field">
           <span>Content</span>
           <textarea
@@ -150,6 +152,118 @@ export default function Inspector({
         <button disabled={isStart} onClick={onSetStart}>{isStart ? "This is the first node" : "Set as first node"}</button>
         <button className="danger" onClick={onDelete}>Delete node</button>
       </div>
+    </div>
+  );
+}
+
+/** The lines of a text node: one single-line field each, edited like lines in a text editor. */
+function TextLines({ lines, onChange }: { lines: NodeItem[]; onChange: (lines: NodeItem[]) => void }) {
+  const list = useRef<HTMLDivElement>(null);
+  /** Field to put the caret in after the next render (a line was just split, joined or pasted). */
+  const caret = useRef<{ id: string; pos: number } | null>(null);
+
+  useLayoutEffect(() => {
+    if (!caret.current) return;
+    const field = list.current?.querySelector<HTMLInputElement>(`input[data-line="${caret.current.id}"]`);
+    field?.focus();
+    field?.setSelectionRange(caret.current.pos, caret.current.pos);
+    caret.current = null;
+  });
+
+  const focusLine = (i: number, pos?: number) => {
+    const field = list.current?.querySelectorAll<HTMLInputElement>("input[data-line]")[i];
+    if (!field) return;
+    field.focus();
+    const p = pos ?? field.value.length;
+    field.setSelectionRange(p, p);
+  };
+
+  /** Replaces line `i`'s text from `start` to `end` with `text`, which may hold several lines. */
+  const insert = (i: number, start: number, end: number, text: string) => {
+    const line = lines[i];
+    const [first, ...rest] = (line.content.slice(0, start) + text).split(/\r?\n/);
+    const tail = line.content.slice(end);
+    const added = rest.map((content) => ({ id: uid(), content }));
+    const all = [{ ...line, content: first }, ...added];
+    const last = all[all.length - 1];
+    caret.current = { id: last.id, pos: last.content.length };
+    all[all.length - 1] = { ...last, content: last.content + tail };
+    onChange([...lines.slice(0, i), ...all, ...lines.slice(i + 1)]);
+  };
+
+  const onKeyDown = (i: number, e: KeyboardEvent<HTMLInputElement>) => {
+    const field = e.currentTarget;
+    const start = field.selectionStart ?? 0;
+    const end = field.selectionEnd ?? start;
+    if (e.key === "Enter") {
+      e.preventDefault();
+      insert(i, start, end, "\n");
+    } else if (e.key === "Backspace" && start === 0 && end === 0 && i > 0) {
+      e.preventDefault();
+      const prev = lines[i - 1];
+      caret.current = { id: prev.id, pos: prev.content.length };
+      const joined = { ...prev, content: prev.content + lines[i].content };
+      onChange([...lines.slice(0, i - 1), joined, ...lines.slice(i + 1)]);
+    } else if (e.key === "Delete" && start === field.value.length && end === start && i < lines.length - 1) {
+      e.preventDefault();
+      caret.current = { id: lines[i].id, pos: start };
+      const joined = { ...lines[i], content: lines[i].content + lines[i + 1].content };
+      onChange([...lines.slice(0, i), joined, ...lines.slice(i + 2)]);
+    } else if (e.key === "ArrowUp" && i > 0) {
+      e.preventDefault();
+      focusLine(i - 1, start);
+    } else if (e.key === "ArrowDown" && i < lines.length - 1) {
+      e.preventDefault();
+      focusLine(i + 1, start);
+    }
+  };
+
+  const onPaste = (i: number, e: ClipboardEvent<HTMLInputElement>) => {
+    const text = e.clipboardData.getData("text");
+    if (!/\r?\n/.test(text)) return;
+    e.preventDefault();
+    const field = e.currentTarget;
+    insert(i, field.selectionStart ?? 0, field.selectionEnd ?? 0, text.replace(/\r?\n$/, ""));
+  };
+
+  const move = (i: number, d: number) => {
+    const j = i + d;
+    if (j < 0 || j >= lines.length) return;
+    const next = [...lines];
+    [next[i], next[j]] = [next[j], next[i]];
+    onChange(next);
+  };
+
+  return (
+    <div className="field" ref={list}>
+      <span>Lines</span>
+      {lines.map((line, i) => (
+        <div key={line.id} className="item-row line">
+          <span className="idx">{i + 1}</span>
+          <input
+            data-line={line.id}
+            value={line.content}
+            placeholder={i === 0 ? KINDS.text.placeholder : ""}
+            onChange={(e) => onChange(lines.map((x) => (x.id === line.id ? { ...x, content: singleLine(e.target.value) } : x)))}
+            onKeyDown={(e) => onKeyDown(i, e)}
+            onPaste={(e) => onPaste(i, e)}
+          />
+          <div className="item-actions">
+            <button title="Move up" disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
+            <button title="Move down" disabled={i === lines.length - 1} onClick={() => move(i, 1)}>↓</button>
+            <button title="Remove" className="danger" onClick={() => onChange(lines.filter((x) => x.id !== line.id))}>✕</button>
+          </div>
+        </div>
+      ))}
+      <button
+        onClick={() => {
+          const line = { id: uid(), content: "" };
+          caret.current = { id: line.id, pos: 0 };
+          onChange([...lines, line]);
+        }}
+      >
+        + Add line
+      </button>
     </div>
   );
 }

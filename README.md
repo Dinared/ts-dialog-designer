@@ -27,13 +27,15 @@ npm run build
 
 | Node | Content | Exported as |
 |---|---|---|
-| Text | a string | `content: () => { return "…"; }` |
+| Text | one or more single-line strings | `content: () => { return ["…", "…"]; }` (typed as `string[]`) |
 | Script | statements | `content: () => { <statements> }` |
 | Image | the name of an image exported by `Main` (not quoted) | `content: () => { return Main.<name>; }` (typed as `Main.AssetImage`) |
 | Branching | *n* conditions + an "otherwise" output | `branches: [{ condition: () => { return <expr>; }, next }]`, `fallback` |
 | Choices | *n* option strings | `choices: [{ text: () => { return "…"; }, next }]` |
 | Label | a name (a valid identifier) | `{ type: "label", name: "…", next }`, plus `export const <Name> = "<node id>";` |
 | Goto | the name of a label | `{ type: "goto", next: <Name> }` (the label's const, unquoted) |
+
+Text lines are edited like lines in a text editor. <kbd>Enter</kbd> splits the line at the cursor, and <kbd>Backspace</kbd> at the start of a line joins it to the previous one. Pasting several lines inserts them as separate lines. Projects saved before text nodes had lines are converted when opened: each line of the old text becomes one entry.
 
 A label is a named entry point, and flow continues through its output. Its const is emitted before the dialogue object. A goto has no output: it jumps to the label it names. The label doesn't have to be in the same dialogue. A goto to a label from another file works as long as that label's const is in scope, e.g. through an import in the file header. Labels can be entered from outside, so they count as entry points when the editor warns about unreachable nodes.
 

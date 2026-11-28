@@ -46,6 +46,20 @@ function DialogueNodeView({ id, data, selected }: NodeProps<DNode>) {
             </div>
           )}
         </div>
+      ) : data.kind === "text" ? (
+        <div className="dnode-body dnode-lines">
+          {data.items.length === 0 ? (
+            <span className="muted">(no lines)</span>
+          ) : (
+            <>
+              {data.items.slice(0, 3).map((it) => (
+                <span key={it.id} className="dnode-line">{it.content.trim() ? it.content : <span className="muted">(empty)</span>}</span>
+              ))}
+              {data.items.length > 3 && <span className="muted">+{data.items.length - 3} more</span>}
+            </>
+          )}
+          <Handle type="source" position={Position.Right} id={NEXT_HANDLE} />
+        </div>
       ) : data.kind === "goto" ? (
         <div className="dnode-body code">
           <span className="goto">→ {data.content.trim() || <span className="muted">(no label)</span>}</span>

@@ -3,6 +3,7 @@ import {
   KINDS,
   NEXT_HANDLE,
   isMulti,
+  singleLine,
   type DEdge,
   type DNode,
   type Problem,
@@ -106,6 +107,13 @@ export function validate(settings: ProjectSettings, nodes: DNode[], edges: DEdge
       const bad = identifierProblem(name);
       if (bad) problems.push({ level: "error", message: `${label}: target label ${bad}.`, nodeId: n.id });
     }
+    if (n.data.kind === "text") {
+      if (n.data.items.length === 0) {
+        problems.push({ level: "warning", message: `${label} has no lines.`, nodeId: n.id });
+      } else if (n.data.items.some((it) => !it.content.trim())) {
+        problems.push({ level: "warning", message: `${label} has an empty line.`, nodeId: n.id });
+      }
+    }
     if (n.data.kind === "image" && !n.data.content.trim()) {
       problems.push({ level: "warning", message: `${label} has no content.`, nodeId: n.id });
     }
@@ -193,7 +201,8 @@ export interface DialogueImageNode {
 
 export interface DialogueTextNode {
   type: "text";
-  content: ${f("string")};
+  /** The lines of text, in order. */
+  content: ${f("string[]")};
   next: DialogueNodeId | null;
 }
 
@@ -288,10 +297,17 @@ export function generate(settings: ProjectSettings, nodes: DNode[], edges: DEdge
         lines.push(`${i3}next: ${next(n.id, NEXT_HANDLE)},`);
         break;
       }
-      case "text":
-        lines.push(`${i3}content: ${fn(`${i4}return ${JSON.stringify(content)};`, i3)},`);
+      case "text": {
+        // One line stays on one line; several get one per row.
+        const strings = items.map((it) => JSON.stringify(singleLine(it.content)));
+        const body =
+          strings.length <= 1
+            ? `${i4}return [${strings.join("")}];`
+            : [`${i4}return [`, ...strings.map((str) => `${i5}${str},`), `${i4}];`].join("\n");
+        lines.push(`${i3}content: ${fn(body, i3)},`);
         lines.push(`${i3}next: ${next(n.id, NEXT_HANDLE)},`);
         break;
+      }
       case "branch":
         lines.push(`${i3}branches: [`);
         for (const it of items) {

@@ -42,6 +42,7 @@ import {
 import {
   KINDS,
   NEXT_HANDLE,
+  isMulti,
   type DEdge,
   type DNode,
   type DialogueNodeData,
@@ -395,7 +396,7 @@ export default function App() {
       // Dragged backwards from an input: the new node's (first) output sits under the cursor and leads to it.
       const node = makeNode(kind, { x: drop.flow.x - NODE_WIDTH, y: drop.flow.y - OUTPUT_HANDLE_Y });
       insertNode(node);
-      const handle = node.data.items[0]?.id ?? NEXT_HANDLE;
+      const handle = isMulti(kind) ? node.data.items[0].id : NEXT_HANDLE;
       onConnect({ source: node.id, sourceHandle: handle, target: drop.nodeId, targetHandle: null });
     }
   };

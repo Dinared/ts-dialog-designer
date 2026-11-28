@@ -1,4 +1,4 @@
-import { isMulti, type DEdge, type DNode, type NodeKind, type ProjectFile, type ProjectSettings } from "./types";
+import { hasItems, singleLine, type DEdge, type DNode, type NodeKind, type ProjectFile, type ProjectSettings, type DialogueNodeData, type NodeItem } from "./types";
 
 /** Short id for edges and branch/choice entries (never exported). */
 export const uid = () => Math.random().toString(36).slice(2, 10);
@@ -19,9 +19,20 @@ export function makeNode(kind: NodeKind, position: { x: number; y: number }): DN
     data: {
       kind,
       content: "",
-      items: isMulti(kind) ? [{ id: uid(), content: "" }] : [],
+      items: hasItems(kind) ? [{ id: uid(), content: "" }] : [],
     },
   };
+}
+
+/**
+ * Text nodes keep their lines in `items`. Older files had a single `content` string: each of its lines becomes
+ * one entry. Line breaks inside an entry are flattened, so every line stays single-line.
+ */
+function textData(content: string | undefined, items: NodeItem[] | undefined): DialogueNodeData {
+  const lines = items?.length
+    ? items.map((it) => ({ ...it, content: singleLine(it.content ?? "") }))
+    : (content ?? "").split(/\r?\n/).map((line) => ({ id: uid(), content: line }));
+  return { kind: "text", content: "", items: lines };
 }
 
 export function serialize(settings: ProjectSettings, nodes: DNode[], edges: DEdge[]): ProjectFile {
@@ -66,7 +77,7 @@ export function deserialize(raw: unknown): { settings: ProjectSettings; nodes: D
         id: mapId(n.id),
         type: "dialogue" as const,
         position: n.position,
-        data: { kind, content: content ?? "", items: items ?? [] },
+        data: kind === "text" ? textData(content, items) : { kind, content: content ?? "", items: items ?? [] },
       };
     }),
     edges: file.edges.map((e) => ({ ...e, source: mapId(e.source), target: mapId(e.target) })),
@@ -91,7 +102,7 @@ export function sampleProject(): ProjectFile {
     settings: { ...defaultSettings(), name: "Merchant intro", startNodeId: id.portrait },
     nodes: [
       { id: id.portrait, position: { x: -320, y: 0 }, data: { kind: "image", content: "MerchantSmiling", items: [] } },
-      { id: id.greeting, position: { x: 0, y: 0 }, data: { kind: "text", content: "Welcome, traveler! Care to buy a map?", items: [] } },
+      { id: id.greeting, position: { x: 0, y: 0 }, data: { kind: "text", content: "", items: [{ id: "l_welcome", content: "Welcome, traveler!" }, { id: "l_map", content: "Care to buy a map?" }] } },
       {
         id: id.offer,
         position: { x: 320, y: 0 },
@@ -110,9 +121,9 @@ export function sampleProject(): ProjectFile {
         data: { kind: "branch", content: "", items: [{ id: "b_rich", content: "player.gold >= 10" }] },
       },
       { id: id.pay, position: { x: 1000, y: -160 }, data: { kind: "script", content: "player.gold -= 10;\nplayer.metMerchant = true;", items: [] } },
-      { id: id.thanks, position: { x: 1320, y: -160 }, data: { kind: "text", content: "Pleasure doing business!", items: [] } },
-      { id: id.tooPoor, position: { x: 1000, y: 60 }, data: { kind: "text", content: "Come back when you have 10 gold.", items: [] } },
-      { id: id.bye, position: { x: 660, y: 180 }, data: { kind: "text", content: "Safe travels, then.", items: [] } },
+      { id: id.thanks, position: { x: 1320, y: -160 }, data: { kind: "text", content: "", items: [{ id: "l_thanks", content: "Pleasure doing business!" }] } },
+      { id: id.tooPoor, position: { x: 1000, y: 60 }, data: { kind: "text", content: "", items: [{ id: "l_poor", content: "Come back when you have 10 gold." }] } },
+      { id: id.bye, position: { x: 660, y: 180 }, data: { kind: "text", content: "", items: [{ id: "l_bye", content: "Safe travels, then." }] } },
       { id: id.offerLabel, position: { x: 160, y: 160 }, data: { kind: "label", content: "MerchantOffer", items: [] } },
       { id: id.retry, position: { x: 1320, y: 60 }, data: { kind: "goto", content: "MerchantOffer", items: [] } },
     ],

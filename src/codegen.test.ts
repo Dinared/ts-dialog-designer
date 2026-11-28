@@ -62,6 +62,37 @@ describe("generate", () => {
     expect(generate(loaded.settings, loaded.nodes, loaded.edges)).not.toContain("ctx");
   });
 
+  it("turns old single-string text nodes into lines", () => {
+    const old = sampleProject();
+    const nodes = old.nodes.map((n) =>
+      n.data.kind === "text" ? { ...n, data: { kind: "text" as const, content: "First line\nSecond line", items: [] } } : n,
+    );
+    const loaded = deserialize({ ...old, nodes });
+    const text = loaded.nodes.find((n) => n.data.kind === "text")!;
+    expect(text.data.items.map((i) => i.content)).toEqual(["First line", "Second line"]);
+    expect(text.data.content).toBe("");
+    // Lines are single-line, even if a file says otherwise.
+    const multi = deserialize({
+      ...old,
+      nodes: old.nodes.map((n) =>
+        n.data.kind === "text" ? { ...n, data: { ...n.data, items: [{ id: "x", content: "a\nb" }] } } : n,
+      ),
+    });
+    expect(multi.nodes.find((n) => n.data.kind === "text")!.data.items[0].content).toBe("a b");
+  });
+
+  it("warns about text nodes with no lines or an empty line", () => {
+    const messages = (lines: string[]) => {
+      const ns = nodes.map((n) =>
+        n.id === thanks ? { ...n, data: { ...n.data, items: lines.map((content, i) => ({ id: `l${i}`, content })) } } : n,
+      );
+      return validate(settings, ns, edges).map((p) => p.message);
+    };
+    expect(messages([])).toContainEqual(expect.stringContaining("has no lines"));
+    expect(messages(["Hi", " "])).toContainEqual(expect.stringContaining("has an empty line"));
+    expect(messages(["Hi"])).toEqual([]);
+  });
+
   it("keeps UUID node ids and migrates hand-written ones", () => {
     expect(nodes.map((n) => n.id)).toEqual(file.nodes.map((n) => n.id));
     const old = deserialize({
@@ -85,8 +116,8 @@ describe("generate", () => {
     // Image: returned expression, not quoted.
     expect(code).toContain(`"${portrait}": {\n      type: "image",\n      content: () => {\n        return Main.MerchantSmiling;`);
     expect(code).toMatch(new RegExp(`return Main.MerchantSmiling;\\n\\s+\\},\\n\\s+next: "${greeting}"`));
-    // Text: returned string literal.
-    expect(code).toContain('return "Welcome, traveler! Care to buy a map?";');
+    // Text: an array of lines, one per row when there are several.
+    expect(code).toContain('return [\n          "Welcome, traveler!",\n          "Care to buy a map?",\n        ];');
     // Script: statements inside the function body.
     expect(code).toMatch(/content: \(\) => \{\n\s+player\.gold -= 10;\n\s+player\.metMerchant = true;\n\s+\}/);
     // Branching: condition returned, links to targets, fallback.
@@ -107,7 +138,7 @@ describe("generate", () => {
     expect(code).toContain(`"${offerLabel}": {\n      type: "label",\n      name: "MerchantOffer",\n      next: "${offer}",`);
     expect(code).toContain(`"${retry}": {\n      type: "goto",\n      next: MerchantOffer,\n    },`);
     expect(code).toContain(`"${greeting}": {`);
-    expect(code).toMatch(new RegExp(`return "Come back when you have 10 gold.";\\n\\s+\\},\\n\\s+next: "${retry}"`));
+    expect(code).toMatch(new RegExp(`return \\["Come back when you have 10 gold."\\];\\n\\s+\\},\\n\\s+next: "${retry}"`));
   });
 
   it("allows gotos to labels defined elsewhere", () => {
@@ -190,7 +221,7 @@ describe("generate", () => {
     const ns = nodes.map((n) => {
       if (n.id === portrait) return { ...n, data: { ...n.data, content: "Main.MerchantSmiling;" } };
       if (n.id === pay) return { ...n, data: { ...n.data, content: "player.gold -= 10;" } };
-      if (n.id === greeting) return { ...n, data: { ...n.data, content: 'He said "hi"\nand left `${x}`' } };
+      if (n.id === greeting) return { ...n, data: { ...n.data, items: [{ id: "l1", content: 'He said "hi" and left `${x}`' }] } };
       if (n.data.kind === "branch") {
         return { ...n, data: { ...n.data, items: [{ id: "b_rich", content: "player.gold >= 10 &&\nplayer.gold < 99;" }] } };
       }
@@ -200,7 +231,7 @@ describe("generate", () => {
     expect(code).toContain("content: () => {");
     expect(code).toContain("condition: () => {");
     expect(code).toContain("text: () => {");
-    expect(code).toContain('return "He said \\"hi\\"\\nand left `${x}`";');
+    expect(code).toContain('return ["He said \\"hi\\" and left `${x}`"];');
     expect(code).toContain("return Main.MerchantSmiling;");
     expect(code).not.toContain("Main.Main.");
     expect(code).not.toContain("ImageContent");

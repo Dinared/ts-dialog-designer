@@ -2,7 +2,7 @@ import type { Edge, Node } from "@xyflow/react";
 
 export type NodeKind = "script" | "image" | "text" | "branch" | "choice" | "label" | "goto";
 
-/** One entry of a Branching (a condition) or Choices (an option text) node. */
+/** One entry of a Branching (a condition), Choices (an option text) or Text (a line) node. */
 export interface NodeItem {
   id: string;
   content: string;
@@ -10,9 +10,9 @@ export interface NodeItem {
 
 export interface DialogueNodeData extends Record<string, unknown> {
   kind: NodeKind;
-  /** Body for script / image / text nodes. */
+  /** Body for script / image nodes; the name for label / goto nodes. Unused ("") for the others. */
   content: string;
-  /** Entries for branch / choice nodes. */
+  /** Entries for branch / choice nodes (one output each), and the lines of a text node (single-line). */
   items: NodeItem[];
 }
 
@@ -45,13 +45,20 @@ export const NEXT_HANDLE = "next";
 /** Source handle id for the "no condition matched" output of branch nodes. */
 export const FALLBACK_HANDLE = "fallback";
 
+/** Kinds with an output per entry. */
 export const isMulti = (kind: NodeKind) => kind === "branch" || kind === "choice";
+
+/** Kinds whose content is a list of entries rather than a single `content` string. */
+export const hasItems = (kind: NodeKind) => isMulti(kind) || kind === "text";
+
+/** Text lines are single-line: line breaks become spaces. */
+export const singleLine = (text: string) => text.replace(/\r?\n/g, " ");
 
 export const KINDS: Record<
   NodeKind,
   { label: string; color: string; placeholder: string; itemLabel?: string }
 > = {
-  text: { label: "Text", color: "#5b9cf0", placeholder: "Hello, traveler!" },
+  text: { label: "Text", color: "#5b9cf0", placeholder: "Hello, traveler!", itemLabel: "Line" },
   choice: {
     label: "Choices",
     color: "#62b86a",
