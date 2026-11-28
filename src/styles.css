@@ -186,3 +186,40 @@ code { font-family: var(--mono); font-size: 12px; background: var(--panel-2); pa
 .node-id { font-size: 11.5px; padding: 6px 8px; user-select: all; word-break: break-all; }
 .dnode-key { color: var(--muted); }
 .dnode-body .goto { color: var(--kind); font-weight: 600; }
+
+/* ---- Folder ---- */
+
+.status { font-size: 12.5px; padding: 4px 8px; border-radius: 6px; background: var(--panel-2); cursor: pointer; align-self: center; max-width: 520px; }
+.status.warning { color: var(--warn); }
+.status.error { color: var(--danger); }
+
+.files {
+  width: 220px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  background: var(--panel);
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+}
+.files-head { display: flex; align-items: center; gap: 4px; }
+.files-head .folder { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.files button {
+  font: inherit;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 3px 8px;
+  cursor: pointer;
+}
+.files button:hover { border-color: #4a4c58; background: #2e2f38; }
+.files ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.files li { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+.files li:hover { background: var(--panel-2); }
+.files li.active { background: var(--panel-2); box-shadow: inset 3px 0 0 var(--accent); cursor: default; }
+.files li .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.files li .tag { font-size: 10.5px; color: var(--warn); }
+.files p { margin: 0; font-size: 12.5px; }

@@ -17,7 +17,10 @@ npm run build
 - **Delete** the selected nodes or edges with <kbd>Delete</kbd>/<kbd>Backspace</kbd>.
 - The **Dialogue** tab holds the export settings and lists any problems. Click a problem to jump to its node.
 - The **TypeScript** tab shows a live preview of the export.
-- Your work is autosaved in the browser. Use **Save project** / **Open…** to keep it in files. `*.dialog.json` is the editable source, and the `.ts` file is a build output.
+- **Open folder…** to work in a folder on disk. The panel on the left lists its `*.dialog.json` files. Click one to open it, or use **+ New dialogue**.
+- **Save** (<kbd>Ctrl</kbd>/<kbd>Cmd</kbd>+<kbd>S</kbd>) writes `<Name>.dialog.json` (the editable source) and `<Name>.ts` (the export) side by side. If the dialogue has errors, only the `.json` is written and the existing `.ts` is left unchanged. Renaming a dialogue renames both files when you save.
+- Your work is also autosaved in the browser, and the last folder is remembered. After a reload, click **Reopen <folder>** if the browser asks for access again.
+- Folder access needs a Chromium-based browser (Chrome, Edge, Opera…). Other browsers get **Open…** / **Save project** / **Export .ts** instead, which upload and download single files.
 
 ## Node types
 

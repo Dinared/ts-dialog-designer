@@ -20,6 +20,19 @@ import ProjectPanel from "./components/ProjectPanel";
 import { fileNameFor, generate, validate } from "./codegen";
 import { defaultSettings, deserialize, makeNode, sampleProject, serialize, uid } from "./project";
 import {
+  ensurePermission,
+  jsonNameFor,
+  listDialogues,
+  pickFolder,
+  recallFolder,
+  readText,
+  rememberFolder,
+  removeFile,
+  supportsFolders,
+  tsNameForJson,
+  writeText,
+} from "./folder";
+import {
   KINDS,
   NEXT_HANDLE,
   type DEdge,
@@ -30,20 +43,44 @@ import {
 } from "./types";
 
 const STORAGE_KEY = "dialog-tool:project";
+/** The `.dialog.json` in the open folder that the autosaved project belongs to. */
+const FILE_KEY = "dialog-tool:file";
 const nodeTypes: NodeTypes = { dialogue: DialogueNode };
 const defaultEdgeOptions: DefaultEdgeOptions = {
   type: "smoothstep",
   markerEnd: { type: MarkerType.ArrowClosed },
 };
 
-function loadInitial() {
+type Loaded = ReturnType<typeof deserialize>;
+
+/** The project as it's written to disk; comparing these tells whether there are unsaved changes. */
+const snapshotOf = (p: Loaded) => JSON.stringify(serialize(p.settings, p.nodes, p.edges));
+
+function loadInitial(): { project: Loaded; isSample: boolean } {
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) return deserialize(JSON.parse(saved));
+    if (saved) return { project: deserialize(JSON.parse(saved)), isSample: false };
   } catch {
     /* fall through to the sample */
   }
-  return deserialize(sampleProject());
+  return { project: deserialize(sampleProject()), isSample: true };
+}
+
+function storageGet(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function storageSet(key: string, value: string | null) {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch {
+    /* storage unavailable */
+  }
 }
 
 function download(fileName: string, text: string, mime: string) {
@@ -56,12 +93,13 @@ function download(fileName: string, text: string, mime: string) {
 }
 
 type Tab = "node" | "project" | "code";
+type Status = { text: string; level: "info" | "warning" | "error" };
 
 export default function App() {
   const initial = useMemo(loadInitial, []);
-  const [nodes, setNodes, onNodesChange] = useNodesState<DNode>(initial.nodes);
-  const [edges, setEdges, onEdgesChange] = useEdgesState<DEdge>(initial.edges);
-  const [settings, setSettings] = useState<ProjectSettings>(initial.settings);
+  const [nodes, setNodes, onNodesChange] = useNodesState<DNode>(initial.project.nodes);
+  const [edges, setEdges, onEdgesChange] = useEdgesState<DEdge>(initial.project.edges);
+  const [settings, setSettings] = useState<ProjectSettings>(initial.project.settings);
   const [tab, setTab] = useState<Tab>("project");
   const [copied, setCopied] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -77,14 +115,129 @@ export default function App() {
     }
   }, [pendingFit, nodesInitialized, rf]);
 
-  // Autosave.
+  // The project as it would be saved, and the last version known to be on disk.
+  const snapshot = useMemo(() => snapshotOf({ settings, nodes, edges }), [settings, nodes, edges]);
+  const [savedSnapshot, setSavedSnapshot] = useState<string | null>(() =>
+    initial.isSample ? snapshotOf(initial.project) : null,
+  );
+  const dirty = snapshot !== savedSnapshot;
+
+  // Autosave to the browser, so a reload never loses work.
+  useEffect(() => storageSet(STORAGE_KEY, snapshot), [snapshot]);
+
+  // ---- Folder ----
+  const [dir, setDir] = useState<FileSystemDirectoryHandle | null>(null);
+  /** A folder from a previous session that needs a click to get access again. */
+  const [rememberedDir, setRememberedDir] = useState<FileSystemDirectoryHandle | null>(null);
+  const [files, setFiles] = useState<string[]>([]);
+  const [currentFile, setCurrentFileState] = useState<string | null>(() => storageGet(FILE_KEY));
+  const [status, setStatus] = useState<Status | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const setCurrentFile = (name: string | null) => {
+    setCurrentFileState(name);
+    storageSet(FILE_KEY, name);
+  };
+
+  const showStatus = (text: string, level: Status["level"] = "info") => setStatus({ text, level });
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(serialize(settings, nodes, edges)));
-    } catch {
-      /* storage unavailable */
+    if (status?.level !== "info") return;
+    const t = setTimeout(() => setStatus(null), 3000);
+    return () => clearTimeout(t);
+  }, [status]);
+
+  const refreshFiles = async (d = dir) => {
+    if (d) setFiles(await listDialogues(d));
+  };
+
+  /** Starts working in `d`. `keepFile`: the open dialogue belongs to this folder (it's the one from last time). */
+  const connectFolder = async (d: FileSystemDirectoryHandle, keepFile: boolean) => {
+    const names = await listDialogues(d);
+    setDir(d);
+    setRememberedDir(null);
+    setFiles(names);
+    rememberFolder(d);
+    const file = keepFile ? currentFile : null;
+    if (file && names.includes(file)) {
+      // Compare the autosaved work with what's on disk, so unsaved changes still show as unsaved.
+      try {
+        setSavedSnapshot(snapshotOf(deserialize(JSON.parse(await readText(d, file)))));
+      } catch {
+        setSavedSnapshot(null);
+      }
+    } else {
+      setCurrentFile(null);
+      setSavedSnapshot(null);
     }
-  }, [settings, nodes, edges]);
+  };
+
+  // Reconnect to last session's folder: silently if the browser still grants access, else offer a button.
+  useEffect(() => {
+    if (!supportsFolders) return;
+    let cancelled = false;
+    (async () => {
+      const d = await recallFolder();
+      if (!d || cancelled) return;
+      if (await ensurePermission(d, false)) {
+        if (!cancelled) await connectFolder(d, true);
+      } else if (!cancelled) {
+        setRememberedDir(d);
+      }
+    })().catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const openFolder = async () => {
+    try {
+      const d = await pickFolder();
+      if (!d) return;
+      const same = !!(dir ?? rememberedDir) && (await d.isSameEntry((dir ?? rememberedDir)!));
+      await connectFolder(d, same);
+    } catch (err) {
+      showStatus(`Could not open the folder: ${(err as Error).message}`, "error");
+    }
+  };
+
+  const reopenFolder = async () => {
+    if (!rememberedDir) return;
+    try {
+      if (await ensurePermission(rememberedDir, true)) await connectFolder(rememberedDir, true);
+      else showStatus(`No access to ${rememberedDir.name}.`, "error");
+    } catch (err) {
+      showStatus(`Could not open ${rememberedDir.name}: ${(err as Error).message}`, "error");
+    }
+  };
+
+  const closeFolder = () => {
+    setDir(null);
+    setFiles([]);
+    setCurrentFile(null);
+    setSavedSnapshot(null);
+    rememberFolder(null);
+  };
+
+  const confirmDiscard = () => !dirty || window.confirm("Discard unsaved changes to the current dialogue?");
+
+  const loadProject = (loaded: Loaded) => {
+    setNodes(loaded.nodes);
+    setEdges(loaded.edges);
+    setSettings(loaded.settings);
+    setPendingFit(true);
+  };
+
+  const openFile = async (name: string) => {
+    if (!dir || name === currentFile || !confirmDiscard()) return;
+    try {
+      const loaded = deserialize(JSON.parse(await readText(dir, name)));
+      loadProject(loaded);
+      setCurrentFile(name);
+      setSavedSnapshot(snapshotOf(loaded));
+    } catch (err) {
+      showStatus(`Could not open ${name}: ${(err as Error).message}`, "error");
+    }
+  };
 
   const selected = nodes.filter((n) => n.selected);
   const selectedNode = selected.length === 1 ? selected[0] : null;
@@ -157,19 +310,76 @@ export default function App() {
   };
 
   const newProject = () => {
-    if (!window.confirm("Discard the current dialogue and start a new one?")) return;
-    setNodes([]);
-    setEdges([]);
-    setSettings(defaultSettings());
+    if (dir ? !confirmDiscard() : !window.confirm("Discard the current dialogue and start a new one?")) return;
+    const empty = { settings: defaultSettings(), nodes: [], edges: [] };
+    loadProject(empty);
+    setCurrentFile(null);
+    setSavedSnapshot(snapshotOf(empty));
   };
+
+  /** Writes `<name>.dialog.json` and `<name>.ts` to the folder. Renaming the dialogue renames both files. */
+  const saveToFolder = async () => {
+    if (!dir || busy) return;
+    const target = jsonNameFor(settings.name);
+    if (
+      target !== currentFile &&
+      files.includes(target) &&
+      !window.confirm(`${target} already exists in ${dir.name}. Replace it (and its .ts)?`)
+    ) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const json = JSON.stringify(serialize(settings, nodes, edges), null, 2) + "\n";
+      await writeText(dir, target, json);
+      if (errors.length === 0) await writeText(dir, tsNameForJson(target), generate(settings, nodes, edges));
+      if (currentFile && currentFile !== target) {
+        await removeFile(dir, currentFile);
+        await removeFile(dir, tsNameForJson(currentFile));
+      }
+      setCurrentFile(target);
+      setSavedSnapshot(snapshot);
+      await refreshFiles();
+      if (errors.length) {
+        showStatus(
+          `Saved ${target}, but ${tsNameForJson(target)} was not written: fix the ${errors.length} error${errors.length > 1 ? "s" : ""} first.`,
+          "warning",
+        );
+      } else {
+        showStatus(`Saved ${target} and ${tsNameForJson(target)}.`);
+      }
+    } catch (err) {
+      showStatus(`Save failed: ${(err as Error).message}`, "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const save = () => {
+    if (dir) saveToFolder();
+    else if (supportsFolders) showStatus("Open a folder to save into first.", "warning");
+    else saveProject();
+  };
+
+  // Ctrl/Cmd+S saves.
+  const saveRef = useRef(save);
+  saveRef.current = save;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        saveRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // ---- Fallback for browsers without folder access: single files via upload / download ----
 
   const openProject = async (file: File) => {
     try {
-      const loaded = deserialize(JSON.parse(await file.text()));
-      setNodes(loaded.nodes);
-      setEdges(loaded.edges);
-      setSettings(loaded.settings);
-      setPendingFit(true);
+      loadProject(deserialize(JSON.parse(await file.text())));
     } catch (err) {
       window.alert(`Could not open ${file.name}: ${(err as Error).message}`);
     }
@@ -206,16 +416,44 @@ export default function App() {
           ))}
         </div>
         <div className="group right">
-          <button onClick={newProject}>New</button>
-          <button onClick={() => fileInput.current?.click()}>Open…</button>
-          <button onClick={saveProject}>Save project</button>
-          <button
-            className="primary"
-            onClick={exportTs}
-            title={errors.length ? "Fix the errors listed in the Dialogue tab first" : "Download the .ts file"}
-          >
-            Export .ts{errors.length > 0 && ` (${errors.length} error${errors.length > 1 ? "s" : ""})`}
-          </button>
+          {status && (
+            <span className={`status ${status.level}`} onClick={() => setStatus(null)} title="Dismiss">
+              {status.text}
+            </span>
+          )}
+          {supportsFolders ? (
+            <>
+              {rememberedDir && !dir && <button onClick={reopenFolder}>Reopen {rememberedDir.name}</button>}
+              <button onClick={openFolder}>{dir ? "Change folder…" : "Open folder…"}</button>
+              <button onClick={newProject}>New</button>
+              <button
+                className="primary"
+                onClick={save}
+                disabled={!dir || busy}
+                title={
+                  dir
+                    ? `Save ${jsonNameFor(settings.name)} and ${tsNameForJson(jsonNameFor(settings.name))} (Ctrl+S)`
+                    : "Open a folder first"
+                }
+              >
+                Save{dirty && dir ? " •" : ""}
+                {errors.length > 0 && ` (${errors.length} error${errors.length > 1 ? "s" : ""})`}
+              </button>
+            </>
+          ) : (
+            <>
+              <button onClick={newProject}>New</button>
+              <button onClick={() => fileInput.current?.click()}>Open…</button>
+              <button onClick={saveProject}>Save project</button>
+              <button
+                className="primary"
+                onClick={exportTs}
+                title={errors.length ? "Fix the errors listed in the Dialogue tab first" : "Download the .ts file"}
+              >
+                Export .ts{errors.length > 0 && ` (${errors.length} error${errors.length > 1 ? "s" : ""})`}
+              </button>
+            </>
+          )}
           <input
             ref={fileInput}
             type="file"
@@ -231,6 +469,31 @@ export default function App() {
       </header>
 
       <main className="workspace">
+        {dir && (
+          <aside className="files">
+            <div className="files-head">
+              <span className="folder" title={dir.name}>{dir.name}</span>
+              <button title="Rescan the folder" onClick={() => refreshFiles().catch(() => {})}>⟳</button>
+              <button title="Close the folder" onClick={closeFolder}>✕</button>
+            </div>
+            <ul>
+              {currentFile === null && (
+                <li className="active">
+                  <span className="name">{jsonNameFor(settings.name)}</span>
+                  <span className="tag">new</span>
+                </li>
+              )}
+              {files.map((f) => (
+                <li key={f} className={f === currentFile ? "active" : ""} onClick={() => openFile(f)} title={f}>
+                  <span className="name">{f.slice(0, -".dialog.json".length)}</span>
+                  {f === currentFile && dirty && <span className="tag">unsaved</span>}
+                </li>
+              ))}
+            </ul>
+            {files.length === 0 && currentFile !== null && <p className="muted">No dialogues yet.</p>}
+            <button onClick={newProject}>+ New dialogue</button>
+          </aside>
+        )}
         <div className="canvas">
           <StartNodeContext.Provider value={settings.startNodeId}>
             <ReactFlow<DNode, DEdge>
@@ -284,12 +547,16 @@ export default function App() {
               <div className="panel code-panel">
                 <div className="row">
                   <button onClick={copyCode}>{copied ? "Copied!" : "Copy"}</button>
-                  <button className="primary" onClick={exportTs} disabled={errors.length > 0}>
-                    Download {fileNameFor(settings.name)}
-                  </button>
+                  {!supportsFolders && (
+                    <button className="primary" onClick={exportTs} disabled={errors.length > 0}>
+                      Download {fileNameFor(settings.name)}
+                    </button>
+                  )}
                 </div>
                 {errors.length > 0 && (
-                  <p className="error-text">Fix the errors in the Dialogue tab before exporting.</p>
+                  <p className="error-text">
+                    Fix the errors in the Dialogue tab before {supportsFolders ? "the .ts can be saved" : "exporting"}.
+                  </p>
                 )}
                 <pre className="code-view">{code}</pre>
               </div>
