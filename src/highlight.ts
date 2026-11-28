@@ -36,6 +36,8 @@ const TYPE_WORDS = new Set(["string", "number", "boolean", "any", "unknown", "ne
 const IDENT = /[A-Za-z_$][\w$]*/y;
 const NUMBER = /(?:0[xX][\da-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|(?:\d[\d_]*)?\.?\d[\d_]*(?:[eE][+-]?\d+)?)n?/y;
 const OPERATOR = /[+\-*/%=!<>&|^~?:.,;()[\]{}]/;
+/** An opening parenthesis right after a name (whitespace allowed): a call. Sticky, so it doesn't copy the text. */
+const CALL = /\s*\(/y;
 
 /** Index of the closing quote of a string starting at `start` (or the end of the line / text if unclosed). */
 function stringEnd(code: string, start: number, quote: string): number {
@@ -98,8 +100,8 @@ export function tokenize(code: string): Token[] {
       const word = IDENT.exec(code)![0];
       const prev = lastSignificant();
       const afterDot = prev?.type === "operator" && prev.text.endsWith(".") && !prev.text.endsWith("..");
-      const rest = code.slice(i + word.length);
-      const isCall = /^\s*\(/.test(rest);
+      CALL.lastIndex = i + word.length;
+      const isCall = CALL.test(code);
       let type: TokenType;
       if (afterDot) type = isCall ? "function" : "property";
       else if (KEYWORDS.has(word)) type = "keyword";

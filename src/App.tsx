@@ -20,6 +20,7 @@ import Inspector from "./components/Inspector";
 import ProjectPanel from "./components/ProjectPanel";
 import FileTree from "./components/FileTree";
 import NodeTypeMenu from "./components/NodeTypeMenu";
+import { Highlighted } from "./components/Code";
 import FolderSettingsDialog from "./components/FolderSettingsDialog";
 import {
   DEFINITIONS_FILE,
@@ -964,7 +965,9 @@ export default function App() {
                     Fix the errors in the Dialogue tab before {supportsFolders ? "the .ts can be saved" : "exporting"}.
                   </p>
                 )}
-                <pre className="code-view">{code}</pre>
+                <pre className="code-view">
+                  <Highlighted code={code} />
+                </pre>
               </div>
             )}
           </div>
