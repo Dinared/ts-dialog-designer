@@ -111,6 +111,19 @@ function download(fileName: string, text: string, mime: string) {
 
 type Tab = "node" | "project" | "code";
 
+/** Where a goto jump came from, so it can be undone with "Back". */
+interface JumpBack {
+  /** The dialogue the jump started in (null: the open one was never saved). */
+  file: string | null;
+  /** The goto node the jump started from. */
+  nodeId: string;
+  /** The node the jump selected; selecting any other node drops the way back. */
+  target: string;
+}
+
+/** Where to land in a dialogue opened by a jump: a label by name (null: the first node), or a node by id. */
+type JumpTarget = { label: string | null } | { nodeId: string };
+
 /** The right panel's width: dragged by its left edge, remembered in the browser. */
 const SIDEBAR_KEY = "dialog-tool:sidebar-width";
 const SIDEBAR_DEFAULT = 380;
@@ -326,6 +339,7 @@ export default function App() {
   };
 
   const closeFolder = () => {
+    setJumpBack(null);
     setDir(null);
     setFiles([]);
     setFolders([]);
@@ -346,23 +360,30 @@ export default function App() {
   };
 
   /**
-   * Opens a dialogue of the folder. `jumpTo`: a goto led here, so select and show its target, the label with
-   * that name or, for `null`, the dialogue's first node.
+   * Opens a dialogue of the folder. `jump`: a goto (or going back from one) led here, so select and show
+   * `jump.to`; `jump.back` is where to offer going back to.
    */
-  const openFile = async (path: string, jumpTo?: { label: string | null }) => {
+  const openFile = async (path: string, jump?: { to: JumpTarget; back?: Omit<JumpBack, "target"> }) => {
     if (!dir || path === currentFile || !confirmDiscard()) return;
     try {
       const loaded = deserialize(JSON.parse(await readText(dir, path)));
-      if (jumpTo) {
-        const target = jumpTo.label
-          ? loaded.nodes.find((n) => n.data.kind === "label" && n.data.content.trim() === jumpTo.label)?.id
-          : loaded.settings.startNodeId;
+      let target: string | null | undefined;
+      if (jump) {
+        const to = jump.to;
+        target =
+          "nodeId" in to
+            ? loaded.nodes.find((n) => n.id === to.nodeId)?.id
+            : to.label
+              ? loaded.nodes.find((n) => n.data.kind === "label" && n.data.content.trim() === to.label)?.id
+              : loaded.settings.startNodeId;
         if (target) {
           loaded.nodes = loaded.nodes.map((n) => (n.id === target ? { ...n, selected: true } : n));
           setPendingCenter(target);
         }
       }
       loadProject(loaded);
+      // Opening a file any other way (or going back) leaves no way back.
+      setJumpBack(jump?.back && target ? { ...jump.back, target } : null);
       setCurrentFile(path);
       setFolder(dirOf(path));
       setSavedSnapshot(snapshotOf(loaded));
@@ -536,26 +557,49 @@ export default function App() {
    * that isn't there, or a dialogue that isn't in the open folder, can't be jumped to.
    */
   const gotoJump = useCallback(
-    (data: DialogueNodeData): (() => void) | undefined => {
+    ({ id: gotoId, data }: { id: string; data: DialogueNodeData }): (() => void) | undefined => {
       if (data.kind !== "goto") return undefined;
       const name = data.content.trim();
       if (!data.file) {
         const id = labelIds.get(name);
-        return id ? () => focusNodeRef.current(id) : undefined;
+        if (!id) return undefined;
+        return () => {
+          focusNodeRef.current(id);
+          setJumpBack({ file: currentFile, nodeId: gotoId, target: id });
+        };
       }
       const target = otherDialogues?.get(data.file);
       if (!target || (name && !target.labels.includes(name))) return undefined;
       const file = data.file;
-      return () => void openFileRef.current(file, { label: name || null });
+      // An unsaved dialogue can't be reopened, so there's no way back into it.
+      const back = currentFile ? { file: currentFile, nodeId: gotoId } : undefined;
+      return () => void openFileRef.current(file, { to: { label: name || null }, back });
     },
-    [labelIds, otherDialogues],
+    [labelIds, otherDialogues, currentFile],
   );
+
+  // The way back from the last jump. It's dropped once the user selects some other node.
+  const [jumpBack, setJumpBack] = useState<JumpBack | null>(null);
+  useEffect(() => {
+    if (jumpBack && selectedId && selectedId !== jumpBack.target) setJumpBack(null);
+  }, [jumpBack, selectedId]);
+
+  const goBack = () => {
+    if (!jumpBack) return;
+    if (jumpBack.file === currentFile) {
+      focusNode(jumpBack.nodeId);
+      setJumpBack(null);
+    } else if (jumpBack.file) {
+      openFile(jumpBack.file, { to: { nodeId: jumpBack.nodeId } });
+    }
+  };
   const gotoContext = useMemo(() => ({ jumpFor: gotoJump }), [gotoJump]);
 
   /** Starts a new, unsaved dialogue that will be saved into `inFolder` (by default the current one). */
   const newProject = (inFolder: string = folder) => {
     if (dir ? !confirmDiscard() : !window.confirm("Discard the current dialogue and start a new one?")) return;
     const empty = { settings: defaultSettings(), nodes: [], edges: [] };
+    setJumpBack(null);
     loadProject(empty);
     setCurrentFile(null);
     setFolder(inFolder);
@@ -775,6 +819,22 @@ export default function App() {
             </ReactFlow>
           </GotoContext.Provider>
           </StartNodeContext.Provider>
+          {jumpBack && (
+            <button
+              className="jump-back"
+              title={
+                jumpBack.file !== currentFile
+                  ? `Open ${jumpBack.file} again and select the goto you jumped from`
+                  : "Select the goto you jumped from"
+              }
+              onClick={goBack}
+            >
+              ← Back
+              {jumpBack.file !== currentFile && jumpBack.file && (
+                <span className="muted"> to {jumpBack.file.slice(jumpBack.file.lastIndexOf("/") + 1).replace(/\.dialog\.json$/, "")}</span>
+              )}
+            </button>
+          )}
           {pendingDrop && (
             <NodeTypeMenu
               x={pendingDrop.screen.x}
@@ -822,7 +882,7 @@ export default function App() {
                 isStart={settings.startNodeId === selectedNode.id}
                 labelNames={[...labelIds.keys()]}
                 otherDialogues={otherDialogues}
-                onJumpToLabel={gotoJump(selectedNode.data)}
+                onJumpToLabel={gotoJump(selectedNode)}
                 onChange={(patch) => updateNode(selectedNode.id, patch)}
                 onSetStart={() => patchSettings({ startNodeId: selectedNode.id })}
                 onDelete={() => deleteNode(selectedNode.id)}

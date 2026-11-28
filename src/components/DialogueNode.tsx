@@ -5,7 +5,9 @@ import { FALLBACK_HANDLE, KINDS, NEXT_HANDLE, type DNode } from "../types";
 export const StartNodeContext = createContext<string | null>(null);
 
 /** Lets goto nodes jump to their target: how a goto with this data jumps, or undefined if it can't. */
-export const GotoContext = createContext<{ jumpFor: (data: DNode["data"]) => (() => void) | undefined }>({
+export const GotoContext = createContext<{
+  jumpFor: (node: { id: string; data: DNode["data"] }) => (() => void) | undefined;
+}>({
   jumpFor: () => undefined,
 });
 
@@ -17,7 +19,7 @@ function preview(text: string, fallback: string) {
 function DialogueNodeView({ id, data, selected }: NodeProps<DNode>) {
   const startId = useContext(StartNodeContext);
   const goto = useContext(GotoContext);
-  const jump = goto.jumpFor(data);
+  const jump = goto.jumpFor({ id, data });
   const updateInternals = useUpdateNodeInternals();
   const handleIds = data.items.map((i) => i.id).join(",");
 
