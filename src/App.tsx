@@ -20,13 +20,17 @@ import Inspector from "./components/Inspector";
 import ProjectPanel from "./components/ProjectPanel";
 import FileTree from "./components/FileTree";
 import NodeTypeMenu from "./components/NodeTypeMenu";
+import FolderSettingsDialog from "./components/FolderSettingsDialog";
 import {
   DEFINITIONS_FILE,
+  FOLDER_SETTINGS_FILE,
+  defaultFolderSettings,
   fileNameFor,
   generate,
   generateDefinitions,
   validate,
   type DialogueIndex,
+  type FolderSettings,
 } from "./codegen";
 import { defaultSettings, deserialize, makeNode, sampleProject, serialize, uid } from "./project";
 import {
@@ -37,6 +41,8 @@ import {
   jsonNameFor,
   pickFolder,
   readDialogueIndex,
+  readFolderSettings,
+  writeFolderSettings,
   recallFolder,
   readText,
   rememberFolder,
@@ -266,6 +272,10 @@ export default function App() {
     return () => clearTimeout(t);
   }, [status]);
 
+  /** Settings for the whole open folder (from its dialog-tool.json), and whether their dialog is open. */
+  const [folderSettings, setFolderSettings] = useState<FolderSettings>(defaultFolderSettings);
+  const [showFolderSettings, setShowFolderSettings] = useState(false);
+
   /** Every dialogue in the folder (exported name, labels), for gotos into other dialogues. */
   const [dialogueIndex, setDialogueIndex] = useState<DialogueIndex>(new Map());
 
@@ -281,6 +291,7 @@ export default function App() {
   /** Starts working in `d`. `keepFile`: the open dialogue belongs to this folder (it's the one from last time). */
   const connectFolder = async (d: FileSystemDirectoryHandle, keepFile: boolean) => {
     const tree = (await refreshFiles(d))!;
+    setFolderSettings(await readFolderSettings(d));
     setDir(d);
     setRememberedDir(null);
     rememberFolder(d);
@@ -340,6 +351,8 @@ export default function App() {
 
   const closeFolder = () => {
     setJumpBack(null);
+    setShowFolderSettings(false);
+    setFolderSettings(defaultFolderSettings());
     setDir(null);
     setFiles([]);
     setFolders([]);
@@ -655,8 +668,11 @@ export default function App() {
   };
 
   /** Writes Definitions.ts to the root of the folder if it's missing or out of date. */
-  const ensureDefinitions = async (d: FileSystemDirectoryHandle): Promise<"created" | "updated" | null> => {
-    const wanted = generateDefinitions();
+  const ensureDefinitions = async (
+    d: FileSystemDirectoryHandle,
+    settings: FolderSettings = folderSettings,
+  ): Promise<"created" | "updated" | null> => {
+    const wanted = generateDefinitions(settings);
     let existing: string | null = null;
     try {
       existing = await readText(d, DEFINITIONS_FILE);
@@ -666,6 +682,24 @@ export default function App() {
     if (existing === wanted) return null;
     await writeText(d, DEFINITIONS_FILE, wanted);
     return existing === null ? "created" : "updated";
+  };
+
+  /** Saves the folder settings and applies them to Definitions.ts right away. */
+  const saveFolderSettings = async (next: FolderSettings): Promise<boolean> => {
+    if (!dir) return false;
+    try {
+      await writeFolderSettings(dir, next);
+      setFolderSettings(next);
+      const definitions = await ensureDefinitions(dir, next);
+      showStatus(
+        `Saved ${FOLDER_SETTINGS_FILE}.` +
+          (definitions ? ` ${definitions === "created" ? "Created" : "Updated"} ${DEFINITIONS_FILE}.` : ""),
+      );
+      return true;
+    } catch (err) {
+      showStatus(`Could not save the folder settings: ${(err as Error).message}`, "error");
+      return false;
+    }
   };
 
   const save = () => {
@@ -796,6 +830,15 @@ export default function App() {
             onNewFolder={newFolder}
             onRefresh={() => refreshFiles().catch(() => {})}
             onClose={closeFolder}
+            onSettings={() => setShowFolderSettings(true)}
+          />
+        )}
+        {dir && showFolderSettings && (
+          <FolderSettingsDialog
+            folderName={dir.name}
+            settings={folderSettings}
+            onSave={saveFolderSettings}
+            onClose={() => setShowFolderSettings(false)}
           />
         )}
         <div className="canvas">
@@ -882,6 +925,7 @@ export default function App() {
                 isStart={settings.startNodeId === selectedNode.id}
                 labelNames={[...labelIds.keys()]}
                 otherDialogues={otherDialogues}
+                imageType={folderSettings.imageType}
                 onJumpToLabel={gotoJump(selectedNode)}
                 onChange={(patch) => updateNode(selectedNode.id, patch)}
                 onSetStart={() => patchSettings({ startNodeId: selectedNode.id })}

@@ -4,7 +4,15 @@
  * its `<base>.ts` export next to it. Files and folders are addressed by "/"-separated paths relative to
  * the opened folder, e.g. "npcs/merchant/Merchant_intro.dialog.json"; "" is the opened folder itself.
  */
-import { fileNameFor, toIdentifier, type DialogueIndex } from "./codegen";
+import {
+  FOLDER_SETTINGS_FILE,
+  defaultFolderSettings,
+  fileNameFor,
+  folderSettingsFrom,
+  toIdentifier,
+  type DialogueIndex,
+  type FolderSettings,
+} from "./codegen";
 import { defaultSettings } from "./project";
 
 declare global {
@@ -107,6 +115,19 @@ export async function scanFolder(root: FileSystemDirectoryHandle): Promise<Folde
  * What gotos into other dialogues need to know about each dialogue in `files`: the const it's exported as and
  * its label names. Files that can't be read or parsed are left out.
  */
+/** The folder's settings; the defaults if it has no settings file (or one that can't be read). */
+export async function readFolderSettings(root: FileSystemDirectoryHandle): Promise<FolderSettings> {
+  try {
+    return folderSettingsFrom(JSON.parse(await readText(root, FOLDER_SETTINGS_FILE)));
+  } catch {
+    return defaultFolderSettings();
+  }
+}
+
+export async function writeFolderSettings(root: FileSystemDirectoryHandle, settings: FolderSettings): Promise<void> {
+  await writeText(root, FOLDER_SETTINGS_FILE, JSON.stringify(settings, null, 2) + "\n");
+}
+
 export async function readDialogueIndex(root: FileSystemDirectoryHandle, files: string[]): Promise<DialogueIndex> {
   const index: DialogueIndex = new Map();
   await Promise.all(

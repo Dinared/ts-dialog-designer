@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type ClipboardEvent, type KeyboardEvent } from "react";
-import { identifierProblem, type DialogueIndex } from "../codegen";
+import { DEFAULT_IMAGE_TYPE, identifierProblem, type DialogueIndex } from "../codegen";
 import { uid } from "../project";
 import { KINDS, isMulti, singleLine, type DNode, type DialogueNodeData, type NodeItem } from "../types";
 
@@ -13,6 +13,8 @@ interface Props {
    * Undefined without a folder, where gotos can only name labels.
    */
   otherDialogues?: DialogueIndex;
+  /** The folder's image type, for the image node hint. */
+  imageType?: string;
   /** For a goto whose target can be reached: shows it (in this dialogue, or by opening the other one). */
   onJumpToLabel?: () => void;
   onChange: (patch: Partial<DialogueNodeData>) => void;
@@ -22,7 +24,7 @@ interface Props {
 
 const HINTS: Record<DialogueNodeData["kind"], string> = {
   script: "Statements run as the body of a function.",
-  image: "The name of an image exported by Main (not quoted), e.g. HeroSmiling. Exported as Main.<name>, returned as Main.AssetImage.",
+  image: "The name of an image exported by Main (not quoted), e.g. HeroSmiling. Exported as Main.<name>, returned as {imageType} (set in the folder settings).",
   text: "Lines of text, returned from a function as an array of strings. Enter starts a new line; Backspace at the start of a line joins it to the previous one.",
   branch: "Each condition is a single-line expression, returned from a function as a boolean. The first one that's true is taken; otherwise the fallback output is used.",
   choice: "Each choice text is returned from a function as a string. The player picks one.",
@@ -35,6 +37,7 @@ export default function Inspector({
   isStart,
   labelNames,
   otherDialogues,
+  imageType,
   onJumpToLabel,
   onChange,
   onSetStart,
@@ -105,7 +108,7 @@ export default function Inspector({
         <span className="kind-dot" style={{ background: meta.color }} />
         {meta.label} node
       </div>
-      <p className="hint">{HINTS[kind]}</p>
+      <p className="hint">{HINTS[kind].replace("{imageType}", imageType ?? DEFAULT_IMAGE_TYPE)}</p>
 
       <div className="field">
         <span>Node id</span>

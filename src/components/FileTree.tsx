@@ -18,6 +18,8 @@ interface Props {
   onNewFolder: (path: string) => Promise<boolean>;
   onRefresh: () => void;
   onClose: () => void;
+  /** Opens the settings for the whole folder. */
+  onSettings: () => void;
 }
 
 const stripExt = (name: string) => name.slice(0, -JSON_EXT.length);
@@ -133,6 +135,11 @@ export default function FileTree(props: Props) {
       </div>
       <ul className="tree">{renderFolder("", 0)}</ul>
       {files.length === 0 && folders.length === 0 && currentFile !== null && <p className="muted">No dialogues yet.</p>}
+      <div className="files-foot">
+        <button onClick={props.onSettings} title={`Settings for every dialogue in ${rootName}`}>
+          ⚙ Folder settings
+        </button>
+      </div>
     </aside>
   );
 }

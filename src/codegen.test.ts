@@ -4,7 +4,14 @@ import { pathToFileURL } from "node:url";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { generate, generateDefinitions, relativeModule, toIdentifier, validate } from "./codegen";
+import {
+  folderSettingsFrom,
+  generate,
+  generateDefinitions,
+  relativeModule,
+  toIdentifier,
+  validate,
+} from "./codegen";
 import { deserialize, sampleProject } from "./project";
 import type { DEdge, DNode, NodeKind, ProjectSettings } from "./types";
 
@@ -21,13 +28,13 @@ const MAIN_MODULE = [
  * The file is placed in a "dialogues" folder next to a Main.ts holding `main` (null: check without Main),
  * `depth` sub-folders further down. "dialogues" also gets the generated Definitions.ts, as the editor writes it.
  */
-function typecheck(code: string, main: string | null = MAIN_MODULE, depth = 0): string {
+function typecheck(code: string, main: string | null = MAIN_MODULE, depth = 0, definitions = generateDefinitions()): string {
   const dir = mkdtempSync(join(tmpdir(), "dialog-tool-"));
   try {
     if (main !== null) writeFileSync(join(dir, "Main.ts"), main);
     const sub = ["dialogues", ...Array.from({ length: depth }, (_, i) => `sub${i}`)];
     mkdirSync(join(dir, ...sub), { recursive: true });
-    writeFileSync(join(dir, "dialogues", "Definitions.ts"), generateDefinitions());
+    writeFileSync(join(dir, "dialogues", "Definitions.ts"), definitions);
     writeFileSync(join(dir, ...sub, "dialogue.ts"), code);
     execFileSync(tsc, ["--noEmit", "--strict", "--target", "ES2022", "--module", "ESNext", "--moduleResolution", "bundler", [...sub, "dialogue.ts"].join("/")], {
       cwd: dir,
@@ -216,6 +223,32 @@ describe("generate", () => {
     const user = 'import type { Dialogue } from "./Definitions";\nexport const d: Dialogue | null = null;\n';
     expect(typecheck(user)).toBe("");
     expect(typecheck(user, null)).toContain("Cannot find module '../Main'");
+  });
+
+  it("uses the folder's image type in Definitions.ts", () => {
+    const code = TARGET_PROJECT + "\n" + generate(settings, nodes, edges);
+    // A type from Main: the images Main exports have to match it.
+    const sprite = generateDefinitions({ imageType: "Main.Sprite" });
+    expect(sprite).toContain("content: () => Main.Sprite;");
+    expect(sprite).not.toContain("AssetImage");
+    const spriteMain = "export type Sprite = { frames: number };\nexport declare const MerchantSmiling: Sprite;\n";
+    expect(typecheck(code, spriteMain, 0, sprite)).toBe("");
+    expect(typecheck(code, MAIN_MODULE, 0, sprite)).toContain("Sprite");
+    // A type that doesn't use Main: Definitions.ts then doesn't import it (so noUnusedLocals is fine).
+    const plain = generateDefinitions({ imageType: "string" });
+    expect(plain).toContain("content: () => string;");
+    expect(plain).not.toContain("import * as Main");
+    expect(typecheck(code, "export declare const MerchantSmiling: string;\n", 0, plain)).toBe("");
+    // Dialogue exports don't depend on the image type, not even for an empty image node.
+    const emptyImage = nodes.map((n) => (n.id === portrait ? { ...n, data: { ...n.data, content: "" } } : n));
+    expect(generate(settings, emptyImage, edges)).not.toContain("AssetImage");
+  });
+
+  it("reads folder settings, falling back to the defaults", () => {
+    expect(folderSettingsFrom({ imageType: "  Main.Sprite " })).toEqual({ imageType: "Main.Sprite" });
+    expect(folderSettingsFrom({ imageType: "" })).toEqual({ imageType: "Main.AssetImage" });
+    expect(folderSettingsFrom({ imageType: 3 })).toEqual({ imageType: "Main.AssetImage" });
+    expect(folderSettingsFrom(null)).toEqual({ imageType: "Main.AssetImage" });
   });
 
   it("adds a ../ to the Main import for every sub-folder level", () => {

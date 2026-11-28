@@ -19,7 +19,7 @@
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
 
-:is(.toolbar, .sidebar) button {
+:is(.toolbar, .sidebar, .modal) button {
   font: inherit;
   color: var(--text);
   background: var(--panel-2);
@@ -28,11 +28,11 @@ html, body, #root { height: 100%; margin: 0; }
   padding: 5px 10px;
   cursor: pointer;
 }
-:is(.toolbar, .sidebar) button:hover:not(:disabled) { border-color: #4a4c58; background: #2e2f38; }
-:is(.toolbar, .sidebar) button:disabled { opacity: 0.45; cursor: default; }
-:is(.toolbar, .sidebar) button.primary { background: var(--accent); border-color: var(--accent); color: #0d1420; font-weight: 600; }
-:is(.toolbar, .sidebar) button.primary:hover:not(:disabled) { background: #74acf3; }
-:is(.toolbar, .sidebar) button.danger { color: var(--danger); }
+:is(.toolbar, .sidebar, .modal) button:hover:not(:disabled) { border-color: #4a4c58; background: #2e2f38; }
+:is(.toolbar, .sidebar, .modal) button:disabled { opacity: 0.45; cursor: default; }
+:is(.toolbar, .sidebar, .modal) button.primary { background: var(--accent); border-color: var(--accent); color: #0d1420; font-weight: 600; }
+:is(.toolbar, .sidebar, .modal) button.primary:hover:not(:disabled) { background: #74acf3; }
+:is(.toolbar, .sidebar, .modal) button.danger { color: var(--danger); }
 
 input, textarea {
   font: inherit;
@@ -363,3 +363,30 @@ body.resizing { cursor: col-resize; user-select: none; }
 }
 .jump-back:hover { background: #74acf3; }
 .jump-back .muted { color: #1c2a40; font-weight: 400; }
+
+/* ---- Folder settings ---- */
+
+.files-foot { margin-top: auto; padding-top: 8px; border-top: 1px solid var(--border); }
+.files-foot button { width: 100%; text-align: left; }
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.45);
+}
+.modal {
+  width: min(480px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+.modal .code-view.preview { flex: none; margin-top: 4px; }
+.row.end { justify-content: flex-end; }
