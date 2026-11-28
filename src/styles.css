@@ -277,9 +277,16 @@ select:focus { outline: none; border-color: var(--accent); }
 
 /* ---- Text node lines ---- */
 
-.item-row.line { align-items: center; }
-.item-row.line .idx { padding-top: 0; }
+.item-row.line { align-items: flex-start; }
+.item-row.line .idx { padding-top: 7px; }
+.item-row.line .item-actions { padding-top: 4px; }
 .item-row.line .item-actions { flex-direction: row; }
 .item-row.line .item-actions button { padding: 2px 6px; }
-.dnode-body.dnode-lines { display: flex; flex-direction: column; gap: 2px; }
-.dnode-body .dnode-line { display: block; -webkit-line-clamp: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+textarea.line-field { resize: none; overflow-y: auto; max-height: 160px; line-height: 1.4; }
+
+/* Text node on the canvas: every line, word-wrapped; scrolls past a maximum height. */
+.dnode-lines { display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow-y: auto; margin-right: -8px; padding-right: 8px; }
+.dnode-line { white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; }
+.dnode-line + .dnode-line { border-top: 1px dashed var(--border); padding-top: 4px; }
+.dnode-lines::-webkit-scrollbar { width: 6px; }
+.dnode-lines::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }

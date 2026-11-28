@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, useEffect, type CSSProperties } from "react";
+import { createContext, memo, useContext, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Handle, Position, useUpdateNodeInternals, type NodeProps } from "@xyflow/react";
 import { FALLBACK_HANDLE, KINDS, NEXT_HANDLE, type DNode } from "../types";
 
@@ -47,17 +47,8 @@ function DialogueNodeView({ id, data, selected }: NodeProps<DNode>) {
           )}
         </div>
       ) : data.kind === "text" ? (
-        <div className="dnode-body dnode-lines">
-          {data.items.length === 0 ? (
-            <span className="muted">(no lines)</span>
-          ) : (
-            <>
-              {data.items.slice(0, 3).map((it) => (
-                <span key={it.id} className="dnode-line">{it.content.trim() ? it.content : <span className="muted">(empty)</span>}</span>
-              ))}
-              {data.items.length > 3 && <span className="muted">+{data.items.length - 3} more</span>}
-            </>
-          )}
+        <div className="dnode-body">
+          <TextLines lines={data.items.map((it) => it.content)} />
           <Handle type="source" position={Position.Right} id={NEXT_HANDLE} />
         </div>
       ) : data.kind === "goto" ? (
@@ -70,6 +61,38 @@ function DialogueNodeView({ id, data, selected }: NodeProps<DNode>) {
           <Handle type="source" position={Position.Right} id={NEXT_HANDLE} />
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * Every line of a text node, word-wrapped. Past a maximum height the list scrolls; only then does it take the
+ * mouse wheel (React Flow's "nowheel"), so the wheel still zooms the canvas over nodes that fit.
+ */
+function TextLines({ lines }: { lines: string[] }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [overflowing, setOverflowing] = useState(false);
+
+  // Re-check when the text changes and when the list resizes (e.g. fonts loading).
+  const key = lines.join("\n");
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const check = () => setOverflowing(el.scrollHeight > el.clientHeight + 1);
+    check();
+    const observer = new ResizeObserver(check);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [key]);
+
+  if (lines.length === 0) return <span className="muted">(no lines)</span>;
+  return (
+    <div ref={ref} className={`dnode-lines${overflowing ? " nowheel" : ""}`}>
+      {lines.map((line, i) => (
+        <div key={i} className="dnode-line">
+          {line.trim() ? line : <span className="muted">(empty)</span>}
+        </div>
+      ))}
     </div>
   );
 }

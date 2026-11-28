@@ -156,22 +156,46 @@ export default function Inspector({
   );
 }
 
-/** The lines of a text node: one single-line field each, edited like lines in a text editor. */
+/** Grows a textarea to fit its text; past the CSS max-height it scrolls instead. */
+function fitHeight(field: HTMLTextAreaElement | null) {
+  if (!field) return;
+  field.style.height = "auto";
+  field.style.height = `${field.scrollHeight + field.offsetHeight - field.clientHeight}px`;
+}
+
+/**
+ * The lines of a text node, edited like lines in a text editor. Each line is a single-line string, but its
+ * field word-wraps (and grows, then scrolls) so long lines can be read in full.
+ */
 function TextLines({ lines, onChange }: { lines: NodeItem[]; onChange: (lines: NodeItem[]) => void }) {
   const list = useRef<HTMLDivElement>(null);
   /** Field to put the caret in after the next render (a line was just split, joined or pasted). */
   const caret = useRef<{ id: string; pos: number } | null>(null);
 
+  // Re-fit every field after each change (a line's text, or lines added, joined or reordered).
+  useLayoutEffect(() => {
+    list.current?.querySelectorAll<HTMLTextAreaElement>("textarea[data-line]").forEach(fitHeight);
+  });
+
+  // Fields also re-wrap when the sidebar changes width.
+  useEffect(() => {
+    const el = list.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => el.querySelectorAll<HTMLTextAreaElement>("textarea[data-line]").forEach(fitHeight));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
   useLayoutEffect(() => {
     if (!caret.current) return;
-    const field = list.current?.querySelector<HTMLInputElement>(`input[data-line="${caret.current.id}"]`);
+    const field = list.current?.querySelector<HTMLTextAreaElement>(`textarea[data-line="${caret.current.id}"]`);
     field?.focus();
     field?.setSelectionRange(caret.current.pos, caret.current.pos);
     caret.current = null;
   });
 
   const focusLine = (i: number, pos?: number) => {
-    const field = list.current?.querySelectorAll<HTMLInputElement>("input[data-line]")[i];
+    const field = list.current?.querySelectorAll<HTMLTextAreaElement>("textarea[data-line]")[i];
     if (!field) return;
     field.focus();
     const p = pos ?? field.value.length;
@@ -191,7 +215,7 @@ function TextLines({ lines, onChange }: { lines: NodeItem[]; onChange: (lines: N
     onChange([...lines.slice(0, i), ...all, ...lines.slice(i + 1)]);
   };
 
-  const onKeyDown = (i: number, e: KeyboardEvent<HTMLInputElement>) => {
+  const onKeyDown = (i: number, e: KeyboardEvent<HTMLTextAreaElement>) => {
     const field = e.currentTarget;
     const start = field.selectionStart ?? 0;
     const end = field.selectionEnd ?? start;
@@ -209,16 +233,18 @@ function TextLines({ lines, onChange }: { lines: NodeItem[]; onChange: (lines: N
       caret.current = { id: lines[i].id, pos: start };
       const joined = { ...lines[i], content: lines[i].content + lines[i + 1].content };
       onChange([...lines.slice(0, i), joined, ...lines.slice(i + 2)]);
-    } else if (e.key === "ArrowUp" && i > 0) {
+    } else if (e.key === "ArrowUp" && i > 0 && start === 0 && end === 0) {
+      // Within a wrapped line, Up moves between its rows (and lands at its start on the top row); from the
+      // very start it moves on to the previous line.
       e.preventDefault();
-      focusLine(i - 1, start);
-    } else if (e.key === "ArrowDown" && i < lines.length - 1) {
+      focusLine(i - 1);
+    } else if (e.key === "ArrowDown" && i < lines.length - 1 && start === field.value.length && end === start) {
       e.preventDefault();
-      focusLine(i + 1, start);
+      focusLine(i + 1, 0);
     }
   };
 
-  const onPaste = (i: number, e: ClipboardEvent<HTMLInputElement>) => {
+  const onPaste = (i: number, e: ClipboardEvent<HTMLTextAreaElement>) => {
     const text = e.clipboardData.getData("text");
     if (!/\r?\n/.test(text)) return;
     e.preventDefault();
@@ -240,8 +266,10 @@ function TextLines({ lines, onChange }: { lines: NodeItem[]; onChange: (lines: N
       {lines.map((line, i) => (
         <div key={line.id} className="item-row line">
           <span className="idx">{i + 1}</span>
-          <input
+          <textarea
             data-line={line.id}
+            className="line-field"
+            rows={1}
             value={line.content}
             placeholder={i === 0 ? KINDS.text.placeholder : ""}
             onChange={(e) => onChange(lines.map((x) => (x.id === line.id ? { ...x, content: singleLine(e.target.value) } : x)))}
