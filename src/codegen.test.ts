@@ -32,6 +32,7 @@ function typecheck(code: string, main: string | null = MAIN_MODULE, depth = 0, d
   const dir = mkdtempSync(join(tmpdir(), "dialog-tool-"));
   try {
     if (main !== null) writeFileSync(join(dir, "Main.ts"), main);
+    writeFileSync(join(dir, "Content.ts"), "export {};\n");
     const sub = ["dialogues", ...Array.from({ length: depth }, (_, i) => `sub${i}`)];
     mkdirSync(join(dir, ...sub), { recursive: true });
     writeFileSync(join(dir, "dialogues", "Definitions.ts"), definitions);
@@ -129,7 +130,7 @@ describe("generate", () => {
   it("emits each node type in the expected shape", () => {
     const code = generate(settings, nodes, edges);
     expect(code).toContain(`firstNode: "${portrait}"`);
-    expect(code.startsWith('import * as Main from "../Main";\n')).toBe(true);
+    expect(code.startsWith('import * as Main from "../Main";\nimport * as Content from "../Content";\n')).toBe(true);
     expect(code).not.toContain("ImageNodeContent");
     // Image: returned expression, not quoted.
     expect(code).toContain(`"${portrait}": {\n      type: "image",\n      content: () => {\n        return Main.MerchantSmiling;`);
@@ -211,6 +212,7 @@ describe("generate", () => {
     expect(code).toContain('import type { Dialogue } from "./Definitions";');
     expect(code).not.toContain("interface Dialogue");
     expect(generate(settings, nodes, edges, { folder: "sub0" })).toContain('import type { Dialogue } from "../Definitions";');
+    expect(generate(settings, nodes, edges, { folder: "sub0/sub1" })).toContain('import * as Content from "../../../Content";');
     expect(generate(settings, nodes, edges, { folder: "sub0/sub1/sub2" })).toContain('import type { Dialogue } from "../../../Definitions";');
   });
 
@@ -258,7 +260,7 @@ describe("generate", () => {
     const off = { imageType: "Main.AssetImage", importMain: false };
     const code = generate(settings, nodes, edges, { folderSettings: off });
     expect(code).not.toContain("import * as Main");
-    expect(code.startsWith('import type { Dialogue } from "./Definitions";\n')).toBe(true);
+    expect(code.startsWith('import * as Content from "../Content";\nimport type { Dialogue } from "./Definitions";\n')).toBe(true);
     // The sample has an image node (Main.MerchantSmiling): without Main in scope, that's a warning...
     const messages = (header: string) =>
       validate({ ...settings, header }, nodes, edges, undefined, off).map((p) => p.message);
@@ -422,6 +424,7 @@ describe("gotos into other dialogues", () => {
     const dir = mkdtempSync(join(tmpdir(), "dialog-tool-cycle-"));
     try {
       writeFileSync(join(dir, "Main.ts"), MAIN_MODULE);
+      writeFileSync(join(dir, "Content.ts"), "export {};\n");
       mkdirSync(join(dir, "dialogues", "npcs"), { recursive: true });
       writeFileSync(join(dir, "dialogues", "Definitions.ts"), generateDefinitions());
       writeFileSync(join(dir, "dialogues", "Dialogue_A.ts"), codeA);

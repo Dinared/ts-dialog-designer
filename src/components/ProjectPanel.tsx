@@ -1,4 +1,4 @@
-import { definitionsImport, fileNameFor, mainImport, toIdentifier } from "../codegen";
+import { contentImport, definitionsImport, fileNameFor, mainImport, toIdentifier } from "../codegen";
 import { depthOf, joinPath, jsonNameFor, tsNameForJson } from "../folder";
 import type { Problem, ProjectSettings } from "../types";
 import { CodeEditor } from "./Code";
@@ -49,9 +49,10 @@ export default function ProjectPanel({ settings, problems, onChange, onSelectNod
             Choose another folder to move the dialogue there when you save. From there it imports{" "}
             {location.importMain && (
               <>
-                <code>{mainImport(depthOf(location.folder))}</code> and{" "}
+                <code>{mainImport(depthOf(location.folder))}</code>,{" "}
               </>
             )}
+            <code>{contentImport(depthOf(location.folder))}</code> and{" "}
             <code>{definitionsImport(depthOf(location.folder))}</code>
           </small>
         </label>

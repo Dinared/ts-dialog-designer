@@ -26,6 +26,8 @@ const RESERVED = new Set(
  * Main sits next to the dialogue folder, so a file `depth` sub-folders down needs one more "../" per level.
  */
 export const mainImport = (depth = 0) => `import * as Main from "${"../".repeat(depth + 1)}Main";`;
+/** Every exported dialogue also imports the project's Content module, which sits next to Main. */
+export const contentImport = (depth = 0) => `import * as Content from "${"../".repeat(depth + 1)}Content";`;
 const IMAGE_PREFIX = "Main.";
 
 /** Image content names an export of Main; a `Main.` prefix the user typed themselves is dropped. */
@@ -119,7 +121,7 @@ export interface DialogueInfo {
 export type DialogueIndex = Map<string, DialogueInfo>;
 
 /** Names every exported file already has in scope through its imports. */
-const IMPORTED_NAMES = ["Main", "Dialogue"];
+const IMPORTED_NAMES = ["Main", "Content", "Dialogue"];
 
 /** Why `name` can't be used as a TypeScript identifier, or null if it can. */
 export function identifierProblem(name: string): string | null {
@@ -503,6 +505,7 @@ export function generate(
   const constName = toIdentifier(settings.name);
   const out: string[] = [
     ...(folderSettings.importMain ? [mainImport(depth)] : []),
+    contentImport(depth),
     definitionsImport(depth),
     ...[...imports].map(([file, ns]) => `import * as ${ns} from ${JSON.stringify(relativeModule(folder, file))};`),
     "",
