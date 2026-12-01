@@ -28,6 +28,13 @@ export interface ProjectSettings {
   name: string;
   /** Emitted verbatim at the top of the exported file (imports, etc). */
   header: string;
+  /**
+   * A UUID chosen when the dialogue is created and never changed (renaming or moving the file keeps it): by
+   * default, the id its memory is kept under in saves (see sceneIdFor).
+   */
+  sceneUuid: string;
+  /** Overrides sceneUuid as the id its memory is kept under in saves (`SceneMemory.Create(id)`). Blank: sceneUuid. */
+  sceneId?: string;
   /** Id of the first node (exported as `firstNode`). */
   startNodeId: string | null;
 }

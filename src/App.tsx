@@ -428,7 +428,8 @@ export default function App() {
   const openFile = async (path: string, jump?: { to: JumpTarget; back?: Omit<JumpBack, "target"> }) => {
     if (!dir || path === currentFile || !confirmDiscard()) return;
     try {
-      const loaded = deserialize(JSON.parse(await readText(dir, path)));
+      const raw = JSON.parse(await readText(dir, path));
+      const loaded = deserialize(raw);
       let target: string | null | undefined;
       if (jump) {
         const to = jump.to;
@@ -448,7 +449,9 @@ export default function App() {
       setJumpBack(jump?.back && target ? { ...jump.back, target } : null);
       setCurrentFile(path);
       setFolder(dirOf(path));
-      setSavedSnapshot(snapshotOf(loaded));
+      // A file from before scene ids just got its UUID: it shows as unsaved until that's written.
+      const hadUuid = typeof raw?.settings?.sceneUuid === "string" && raw.settings.sceneUuid;
+      setSavedSnapshot(snapshotOf(hadUuid ? loaded : { ...loaded, settings: { ...loaded.settings, sceneUuid: "" } }));
     } catch (err) {
       showStatus(`Could not open ${path}: ${(err as Error).message}`, "error");
     }

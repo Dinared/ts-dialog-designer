@@ -134,7 +134,7 @@ export async function readDialogueIndex(root: FileSystemDirectoryHandle, files: 
     files.map(async (path) => {
       try {
         const raw = JSON.parse(await readText(root, path)) as {
-          settings?: { name?: string };
+          settings?: { name?: string; sceneUuid?: string; sceneId?: string };
           nodes?: { data?: { kind?: string; content?: string } }[];
         };
         const labels = (raw.nodes ?? [])
@@ -142,6 +142,8 @@ export async function readDialogueIndex(root: FileSystemDirectoryHandle, files: 
           .map((n) => n.data!.content!.trim());
         index.set(path, {
           constName: toIdentifier(raw.settings?.name ?? defaultSettings().name),
+          // Without a UUID yet (an older file), it can't share one: it gets its own when next opened.
+          sceneId: raw.settings?.sceneId?.trim() || raw.settings?.sceneUuid || undefined,
           labels: [...new Set(labels)].sort((a, b) => a.localeCompare(b)),
         });
       } catch {

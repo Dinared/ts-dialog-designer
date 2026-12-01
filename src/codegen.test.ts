@@ -10,6 +10,7 @@ import {
   generateDefinitions,
   parseTextLine,
   relativeModule,
+  sceneIdFor,
   toIdentifier,
   validate,
 } from "./codegen";
@@ -17,6 +18,22 @@ import { deserialize, sampleProject } from "./project";
 import type { DEdge, DNode, NodeKind, ProjectSettings } from "./types";
 
 const tsc = resolve(__dirname, "../node_modules/.bin/tsc");
+
+/**
+ * A temporary target project: SceneMemory in Core, and the game folder (Main, Content, dialogues) one level
+ * below, so "../../Core/SceneMemory" resolves from the dialogue folder. Returns the game folder.
+ */
+function makeProject(prefix: string): { root: string; game: string } {
+  const root = mkdtempSync(join(tmpdir(), prefix));
+  mkdirSync(join(root, "Core"), { recursive: true });
+  writeFileSync(
+    join(root, "Core", "SceneMemory.ts"),
+    "export class SceneMemory {\n  [key: string]: any;\n  constructor(readonly id: string) {}\n  static Create(id: string): SceneMemory {\n    return new SceneMemory(id);\n  }\n}\n",
+  );
+  const game = join(root, "Game");
+  mkdirSync(game);
+  return { root, game };
+}
 
 // What the target project's Main module provides (imported by every exported file as "../Main").
 const MAIN_MODULE = [
@@ -30,7 +47,7 @@ const MAIN_MODULE = [
  * `depth` sub-folders further down. "dialogues" also gets the generated Definitions.ts, as the editor writes it.
  */
 function typecheck(code: string, main: string | null = MAIN_MODULE, depth = 0, definitions = generateDefinitions()): string {
-  const dir = mkdtempSync(join(tmpdir(), "dialog-tool-"));
+  const { root, game: dir } = makeProject("dialog-tool-");
   try {
     if (main !== null) writeFileSync(join(dir, "Main.ts"), main);
     writeFileSync(join(dir, "Content.ts"), "export {};\n");
@@ -47,7 +64,7 @@ function typecheck(code: string, main: string | null = MAIN_MODULE, depth = 0, d
     const e = err as { stdout?: string; message: string };
     return e.stdout || e.message;
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
   }
 }
 
@@ -131,7 +148,10 @@ describe("generate", () => {
   it("emits each node type in the expected shape", () => {
     const code = generate(settings, nodes, edges);
     expect(code).toContain(`firstNode: "${portrait}"`);
-    expect(code.startsWith('import * as Main from "../Main";\nimport * as Content from "../Content";\n')).toBe(true);
+    expect(code.startsWith('import { SceneMemory } from "../../Core/SceneMemory";\nimport * as Main from "../Main";\nimport * as Content from "../Content";\n')).toBe(true);
+    expect(code).toContain(
+      `import type { Dialogue } from "./Definitions";\n\n// This dialogue's memory, kept in saves under the scene id (see SceneMemory).\nconst scene = SceneMemory.Create(${JSON.stringify(settings.sceneUuid)});\n`,
+    );
     expect(code).not.toContain("ImageNodeContent");
     // Image: returned expression, not quoted.
     expect(code).toContain(`"${portrait}": {\n      type: "image",\n      content: () => {\n        return Main.MerchantSmiling;`);
@@ -261,7 +281,7 @@ describe("generate", () => {
     const off = { imageType: "Main.AssetImage", importMain: false };
     const code = generate(settings, nodes, edges, { folderSettings: off });
     expect(code).not.toContain("import * as Main");
-    expect(code.startsWith('import * as Content from "../Content";\nimport type { Dialogue } from "./Definitions";\n')).toBe(true);
+    expect(code.startsWith('import { SceneMemory } from "../../Core/SceneMemory";\nimport * as Content from "../Content";\nimport type { Dialogue } from "./Definitions";\n')).toBe(true);
     // The sample has an image node (Main.MerchantSmiling): without Main in scope, that's a warning...
     const messages = (header: string) =>
       validate({ ...settings, header }, nodes, edges, undefined, off).map((p) => p.message);
@@ -275,10 +295,11 @@ describe("generate", () => {
   });
 
   it("adds a ../ to the Main import for every sub-folder level", () => {
-    expect(generate(settings, nodes, edges)).toMatch(/^import \* as Main from "\.\.\/Main";\n/);
-    expect(generate(settings, nodes, edges, { folder: "" })).toMatch(/^import \* as Main from "\.\.\/Main";\n/);
-    expect(generate(settings, nodes, edges, { folder: "sub0" })).toMatch(/^import \* as Main from "\.\.\/\.\.\/Main";\n/);
-    expect(generate(settings, nodes, edges, { folder: "sub0/sub1/sub2" })).toMatch(/^import \* as Main from "(\.\.\/){4}Main";\n/);
+    const sm = (ups: number) => `import \\{ SceneMemory \\} from "(\\.\\.\\/){${ups}}Core\\/SceneMemory";\\n`;
+    expect(generate(settings, nodes, edges)).toMatch(new RegExp(`^${sm(2)}import \\* as Main from "\\.\\.\\/Main";\\n`));
+    expect(generate(settings, nodes, edges, { folder: "" })).toMatch(new RegExp(`^${sm(2)}import \\* as Main from "\\.\\.\\/Main";\\n`));
+    expect(generate(settings, nodes, edges, { folder: "sub0" })).toMatch(new RegExp(`^${sm(3)}import \\* as Main from "(\\.\\.\\/){2}Main";\\n`));
+    expect(generate(settings, nodes, edges, { folder: "sub0/sub1/sub2" })).toMatch(new RegExp(`^${sm(5)}import \\* as Main from "(\\.\\.\\/){4}Main";\\n`));
     const nested = TARGET_PROJECT + "\n" + generate(settings, nodes, edges, { folder: "sub0/sub1" });
     expect(typecheck(nested, MAIN_MODULE, 2)).toBe("");
     expect(typecheck(nested, MAIN_MODULE, 1)).toContain("Cannot find module '../../../Main'");
@@ -306,6 +327,34 @@ describe("generate", () => {
     expect(code).not.toContain("ImageContent");
     expect(typecheck(TARGET_PROJECT + "\n" + code)).toBe("");
   });
+
+  it("creates the scene memory under the dialogue's UUID, or the scene id set in the settings", () => {
+    const uuid = settings.sceneUuid;
+    expect(uuid).toMatch(/^[0-9a-f-]{36}$/);
+    expect(sceneIdFor({ sceneUuid: uuid })).toBe(uuid);
+    expect(sceneIdFor({ sceneUuid: uuid, sceneId: "  " })).toBe(uuid);
+    expect(generate(settings, nodes, edges)).toContain(`const scene = SceneMemory.Create("${uuid}");`);
+    // Renaming the dialogue keeps it.
+    expect(generate({ ...settings, name: "Renamed" }, nodes, edges)).toContain(`const scene = SceneMemory.Create("${uuid}");`);
+    const custom = generate({ ...settings, sceneId: " TalkKing " }, nodes, edges);
+    expect(custom).toContain('const scene = SceneMemory.Create("TalkKing");');
+    expect(typecheck(TARGET_PROJECT + "\n" + custom)).toBe("");
+    // Another dialogue in the folder with the same scene id would share its saved memory.
+    const index = new Map([["npcs/Other.dialog.json", { constName: "other", labels: [], sceneId: uuid }]]);
+    expect(validate(settings, nodes, edges, index).map((p) => p.message)).toEqual([
+      expect.stringContaining(`Scene id "${uuid}" is also used by npcs/Other.dialog.json`),
+    ]);
+    expect(validate({ ...settings, sceneId: "Elsewhere" }, nodes, edges, index)).toEqual([]);
+  });
+
+  it("keeps a dialogue's UUID through saving and loading, and gives older files one", () => {
+    const a = sampleProject();
+    const b = sampleProject();
+    expect(a.settings.sceneUuid).not.toBe(b.settings.sceneUuid); // chosen per dialogue
+    expect(deserialize(JSON.parse(JSON.stringify(a))).settings.sceneUuid).toBe(a.settings.sceneUuid);
+    const { sceneUuid: _, ...oldSettings } = a.settings;
+    expect(deserialize({ ...a, settings: oldSettings }).settings.sceneUuid).toMatch(/^[0-9a-f-]{36}$/);
+  });
 });
 
 describe("toIdentifier", () => {
@@ -324,7 +373,7 @@ describe("gotos into other dialogues", () => {
     data: { kind, content, items: kind === "text" ? [{ id: `${id}-l`, content: "Hi" }] : [], ...(file ? { file } : {}) },
   });
   const edge = (source: string, target: string): DEdge => ({ id: `${source}-${target}`, source, sourceHandle: "next", target });
-  const settingsFor = (name: string, startNodeId: string): ProjectSettings => ({ name, header: "", startNodeId });
+  const settingsFor = (name: string, startNodeId: string): ProjectSettings => ({ name, header: "", startNodeId, sceneUuid: `uuid-${name}` });
 
   // A (root) and B (in npcs/) jump into each other: an import cycle.
   const ids = {
@@ -422,7 +471,7 @@ describe("gotos into other dialogues", () => {
   });
 
   it("type-checks and runs when two dialogues import each other", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "dialog-tool-cycle-"));
+    const { root, game: dir } = makeProject("dialog-tool-cycle-");
     try {
       writeFileSync(join(dir, "Main.ts"), MAIN_MODULE);
       writeFileSync(join(dir, "Content.ts"), "export {};\n");
@@ -448,7 +497,7 @@ describe("gotos into other dialogues", () => {
       // The dialogue is exported once, as a named const.
       expect(Object.keys(modB).sort()).toEqual(["BStart", "dialogueB"]);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
     }
   });
 
@@ -517,7 +566,7 @@ describe("text line brackets", () => {
   });
 
   it("exports pronouns and verbs from Main", () => {
-    const s: ProjectSettings = { name: "T", header: "", startNodeId: "t" };
+    const s: ProjectSettings = { name: "T", header: "", startNodeId: "t", sceneUuid: "uuid-T" };
     const n: DNode = {
       id: "t",
       type: "dialogue",
@@ -539,7 +588,7 @@ describe("text line brackets", () => {
   });
 
   it("exports each text line as an array of its pieces and validates brackets", () => {
-    const s: ProjectSettings = { name: "T", header: "", startNodeId: "t" };
+    const s: ProjectSettings = { name: "T", header: "", startNodeId: "t", sceneUuid: "uuid-T" };
     const n: DNode = {
       id: "t",
       type: "dialogue",
@@ -562,6 +611,13 @@ describe("text line brackets", () => {
       problems: [],
     });
     expect(parseTextLine("[King.title]").parts).toEqual([{ kind: "ref", module: "Content", name: "King.title" }]);
+    // scene.<...> is the file's own SceneMemory, not part of Content.
+    expect(parseTextLine("[scene.host]").parts).toEqual([{ kind: "ref", module: null, name: "scene.host" }]);
+    expect(parseTextLine("[The scene.host.name] waves.")).toEqual({
+      parts: [{ kind: "ref", module: "Main", name: "The" }, { kind: "ref", module: null, name: "scene.host.name" }, { kind: "text", text: "waves." }],
+      problems: [],
+    });
+    expect(parseTextLine("[sceneHost]").parts).toEqual([{ kind: "ref", module: "Content", name: "sceneHost" }]);
     const { parts, problems } = parseTextLine("[the King.greet(a,  b)]");
     expect(parts[1]).toEqual({ kind: "ref", module: "Content", name: "King.greet(a,  b)" });
     expect(problems).toContainEqual(expect.stringContaining("more than two words"));

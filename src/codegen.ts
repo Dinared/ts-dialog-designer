@@ -30,6 +30,22 @@ const RESERVED = new Set(
 export const mainImport = (depth = 0) => `import * as Main from "${"../".repeat(depth + 1)}Main";`;
 /** Every exported dialogue also imports the project's Content module, which sits next to Main. */
 export const contentImport = (depth = 0) => `import * as Content from "${"../".repeat(depth + 1)}Content";`;
+/**
+ * Every exported dialogue keeps its own memory, `scene`. SceneMemory lives in Core, two levels above the
+ * dialogue folder ("../../Core/SceneMemory" from its root), plus one "../" per sub-folder level.
+ */
+export const sceneMemoryImport = (depth = 0) => `import { SceneMemory } from "${"../".repeat(depth + 2)}Core/SceneMemory";`;
+
+/** The id the dialogue's memory is kept under in saves: the one set in its settings, or its UUID. */
+export function sceneIdFor(settings: Pick<ProjectSettings, "sceneUuid" | "sceneId">): string {
+  return settings.sceneId?.trim() || settings.sceneUuid;
+}
+
+/** The lines that create the dialogue's `scene`. */
+export const sceneDeclaration = (sceneId: string) => [
+  "// This dialogue's memory, kept in saves under the scene id (see SceneMemory).",
+  `const scene = SceneMemory.Create(${JSON.stringify(sceneId)});`,
+];
 const IMAGE_PREFIX = "Main.";
 
 /** Image content names an export of Main; a `Main.` prefix the user typed themselves is dropped. */
@@ -41,7 +57,7 @@ function imageExpression(content: string): string {
 /** One piece of a text line: literal text, a value the bracketed text refers to, or a verb (Main.Verb("take")). */
 export type TextPart =
   | { kind: "text"; text: string }
-  | { kind: "ref"; module: "Main" | "Content"; name: string }
+  | { kind: "ref"; module: "Main" | "Content" | null; name: string }
   | { kind: "verb"; verb: string };
 
 /**
@@ -72,6 +88,7 @@ const MAIN_WORDS: Record<string, string> = {
  * - a pronoun ([They], [them], [their], [theirs], [themselves], [They're]) or [are], [have], [do], [were]
  *   (any case): Main.They, Main.TheyRe, Main.Are...;
  * - another lowercase word, a verb: [take] -> Main.Verb("take");
+ * - scene.<something> ([scene.visits], [The scene.host]): the file's own `scene`, sent as written (no Content.);
  * - a name: Content.<name>. The name (everything after the article) is code, sent exactly as written:
  *   [The King.getNickname()] -> Main.The, Content.King.getNickname().
  * `problems` explains brackets that don't fit those shapes (they're still exported, as best they can be).
@@ -125,7 +142,8 @@ export function parseTextLine(line: string): { parts: TextPart[]; problems: stri
       problems.push(`${bracket}: "${words[0]}" doesn't start with a valid name`);
     }
     // The part after the article is code, sent exactly as written: [The King.getNickname()] -> Content.King.getNickname().
-    if (rest) parts.push({ kind: "ref", module: "Content", name: rest });
+    // [scene.x] refers to the file's own `scene` (its SceneMemory), not to Content.
+    if (rest) parts.push({ kind: "ref", module: rest.startsWith("scene.") ? null : "Content", name: rest });
   }
   pushText(line.slice(at));
   // The destination spaces references itself, so text next to one drops the spaces on that side.
@@ -143,7 +161,7 @@ export function parseTextLine(line: string): { parts: TextPart[]; problems: stri
 function textPartExpression(p: TextPart): string {
   if (p.kind === "text") return JSON.stringify(p.text);
   if (p.kind === "verb") return `Main.Verb(${JSON.stringify(p.verb)})`;
-  return `${p.module}.${p.name}`;
+  return p.module ? `${p.module}.${p.name}` : p.name;
 }
 
 /** Settings for a whole dialogue folder, kept in FOLDER_SETTINGS_FILE at its root. */
@@ -224,6 +242,8 @@ function crossFileImports(settings: ProjectSettings, nodes: DNode[]): Map<string
 /** What the folder says about one of its dialogues: the const it's exported as, and its label names. */
 export interface DialogueInfo {
   constName: string;
+  /** The id its memory is kept under in saves (sceneIdFor). */
+  sceneId?: string;
   labels: string[];
 }
 
@@ -231,7 +251,7 @@ export interface DialogueInfo {
 export type DialogueIndex = Map<string, DialogueInfo>;
 
 /** Names every exported file already has in scope through its imports. */
-const IMPORTED_NAMES = ["Main", "Content", "Dialogue"];
+const IMPORTED_NAMES = ["Main", "Content", "Dialogue", "SceneMemory", "scene"];
 
 /** Why `name` can't be used as a TypeScript identifier, or null if it can. */
 export function identifierProblem(name: string): string | null {
@@ -294,6 +314,16 @@ export function validate(
       message:
         "Image nodes and text articles, pronouns and verbs ([The ...], [They], [take]...) refer to Main, but the folder settings turn off the Main import. Import Main in the file header.",
       nodeId: firstMainUser.id,
+    });
+  }
+
+  // Two dialogues with the same scene id would share (and overwrite) each other's saved memory.
+  const sceneId = sceneIdFor(settings);
+  const sharing = others && [...others].filter(([, info]) => info.sceneId === sceneId).map(([file]) => file);
+  if (sharing?.length) {
+    problems.push({
+      level: "warning",
+      message: `Scene id "${sceneId}" is also used by ${sharing.join(", ")}: their saved memory would be shared. Set another scene id.`,
     });
   }
 
@@ -628,10 +658,13 @@ export function generate(
   const first = nodes.find((n) => n.id === settings.startNodeId);
   const constName = toIdentifier(settings.name);
   const out: string[] = [
+    sceneMemoryImport(depth),
     ...(folderSettings.importMain ? [mainImport(depth)] : []),
     contentImport(depth),
     definitionsImport(depth),
     ...[...imports].map(([file, ns]) => `import * as ${ns} from ${JSON.stringify(relativeModule(folder, file))};`),
+    "",
+    ...sceneDeclaration(sceneIdFor(settings)),
     "",
     "// Generated by dialog-tool. Do not edit by hand.",
     "",

@@ -8,6 +8,8 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export const defaultSettings = (): ProjectSettings => ({
   name: "New dialogue",
   header: "",
+  sceneUuid: crypto.randomUUID(),
+  sceneId: "",
   startNodeId: null,
 });
 
@@ -66,7 +68,9 @@ export function deserialize(raw: unknown): { settings: ProjectSettings; nodes: D
     includeTypes: _includeTypes,
     ...saved
   } = (file.settings ?? {}) as Partial<ProjectSettings> & { params?: unknown; includeTypes?: unknown };
+  // Files from before scene ids get one now; it's kept from the next save on.
   const settings: ProjectSettings = { ...defaultSettings(), ...saved };
+  if (typeof settings.sceneUuid !== "string" || !settings.sceneUuid) settings.sceneUuid = crypto.randomUUID();
   if (settings.startNodeId) settings.startNodeId = mapId(settings.startNodeId);
 
   return {
