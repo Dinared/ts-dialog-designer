@@ -14,6 +14,9 @@ export type TokenType =
   | "function"
   | "property"
   | "operator"
+  | "scene"
+  | "main"
+  | "content"
   | "plain";
 
 export interface Token {
@@ -38,6 +41,13 @@ const NUMBER = /(?:0[xX][\da-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|(?:\d[\d_]*)?\.?\d
 const OPERATOR = /[+\-*/%=!<>&|^~?:.,;()[\]{}]/;
 /** An opening parenthesis right after a name (whitespace allowed): a call. Sticky, so it doesn't copy the text. */
 const CALL = /\s*\(/y;
+/** A dot right after a name (whitespace allowed): the name is an object being accessed. */
+const MEMBER = /\s*\.(?!\.)/y;
+/**
+ * Names every dialogue export has in scope, coloured on their own when accessed (`scene.visits`, `Main.The`,
+ * `Content.King`); the dot after them stays an operator.
+ */
+const MODULE_NAMES: Record<string, TokenType> = { scene: "scene", Main: "main", Content: "content" };
 
 /** Index of the closing quote of a string starting at `start` (or the end of the line / text if unclosed). */
 function stringEnd(code: string, start: number, quote: string): number {
@@ -102,8 +112,11 @@ export function tokenize(code: string): Token[] {
       const afterDot = prev?.type === "operator" && prev.text.endsWith(".") && !prev.text.endsWith("..");
       CALL.lastIndex = i + word.length;
       const isCall = CALL.test(code);
+      MEMBER.lastIndex = i + word.length;
+      const isMember = MEMBER.test(code);
       let type: TokenType;
       if (afterDot) type = isCall ? "function" : "property";
+      else if (isMember && MODULE_NAMES[word]) type = MODULE_NAMES[word];
       else if (KEYWORDS.has(word)) type = "keyword";
       else if (LITERALS.has(word)) type = "literal";
       else if (TYPE_WORDS.has(word)) type = "type";

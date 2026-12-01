@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, useEffect, useRef, useState, type CSSProperties } from "react";
+import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Handle, Position, useUpdateNodeInternals, type NodeProps } from "@xyflow/react";
 import { Highlighted } from "./Code";
 import { FALLBACK_HANDLE, KINDS, NEXT_HANDLE, type DNode } from "../types";
@@ -139,10 +139,83 @@ function TextLines({ lines }: { lines: string[] }) {
     <div ref={ref} className={`dnode-lines${overflowing ? " nowheel" : ""}`}>
       {lines.map((line, i) => (
         <div key={i} className="dnode-line">
-          {line.trim() ? line : <span className="muted">(empty)</span>}
+          {line.trim() ? <TextLineView line={line} /> : <span className="muted">(empty)</span>}
         </div>
       ))}
     </div>
+  );
+}
+
+/** A piece of a text line for display: whether it's a bracketed reference, and whether it's quoted. */
+interface LineSegment {
+  text: string;
+  ref: boolean;
+  quote: boolean;
+}
+
+const QUOTE_CHARS = new Set(['"', "“", "”"]);
+
+/**
+ * Splits a text line for highlighting: [brackets] (including the brackets) and "quotes" (including the quote
+ * marks). Brackets may sit inside quotes; quote marks inside brackets are code and don't start or end a quote.
+ * An unclosed quote runs to the end of the line; an unclosed bracket is plain text.
+ */
+function lineSegments(line: string): LineSegment[] {
+  const segments: LineSegment[] = [];
+  let quote = false;
+  let buf = "";
+  const flush = (ref = false) => {
+    if (!buf) return;
+    const last = segments[segments.length - 1];
+    if (!ref && last && !last.ref && last.quote === quote) last.text += buf;
+    else segments.push({ text: buf, ref, quote });
+    buf = "";
+  };
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === "[") {
+      const close = line.indexOf("]", i + 1);
+      const reopen = line.indexOf("[", i + 1);
+      if (close !== -1 && (reopen === -1 || reopen > close)) {
+        flush();
+        buf = line.slice(i, close + 1);
+        flush(true);
+        i = close;
+        continue;
+      }
+    }
+    if (QUOTE_CHARS.has(c)) {
+      if (quote) {
+        buf += c;
+        flush();
+        quote = false;
+      } else {
+        flush();
+        quote = true;
+        buf = c;
+      }
+      continue;
+    }
+    buf += c;
+  }
+  flush();
+  return segments;
+}
+
+function TextLineView({ line }: { line: string }) {
+  const segments = useMemo(() => lineSegments(line), [line]);
+  return (
+    <>
+      {segments.map((s, i) =>
+        !s.ref && !s.quote ? (
+          s.text
+        ) : (
+          <span key={i} className={`${s.ref ? "line-ref" : ""}${s.ref && s.quote ? " " : ""}${s.quote ? "line-quote" : ""}`}>
+            {s.text}
+          </span>
+        ),
+      )}
+    </>
   );
 }
 

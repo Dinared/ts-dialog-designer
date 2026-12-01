@@ -19,6 +19,11 @@
   --tok-property: #b2ccd6;
   --tok-type: #ffcb6b;
   --tok-operator: #89ddff;
+  --tok-scene: #f07178;
+  --tok-main: #4ec9b0;
+  --tok-content: #ff79c6;
+  /* Text node lines: [bracketed] references */
+  --line-ref: #6cb2ff;
   --mono: ui-monospace, "JetBrains Mono", "Fira Code", Menlo, Consolas, monospace;
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
   font-size: 14px;
@@ -316,6 +321,9 @@ textarea.line-field { resize: none; overflow-y: auto; max-height: 160px; line-he
 .dnode-lines { display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow-y: auto; margin-right: -8px; padding-right: 8px; }
 .dnode-line { white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; }
 .dnode-line + .dnode-line { border-top: 1px dashed var(--border); padding-top: 4px; }
+/* [References] are bold and blue, "quotes" italic; a reference inside a quote is both. */
+.dnode-line .line-ref { font-weight: 700; color: var(--line-ref); }
+.dnode-line .line-quote { font-style: italic; }
 .dnode-lines::-webkit-scrollbar { width: 6px; }
 .dnode-lines::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
 
@@ -430,6 +438,9 @@ body.resizing { cursor: col-resize; user-select: none; }
 .tok-property { color: var(--tok-property); }
 .tok-type { color: var(--tok-type); }
 .tok-operator { color: var(--tok-operator); }
+.tok-scene { color: var(--tok-scene); }
+.tok-main { color: var(--tok-main); }
+.tok-content { color: var(--tok-content); }
 
 /*
  * Highlighted editor: the textarea (transparent text, real caret and selection) sits over a <pre> with the

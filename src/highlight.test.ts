@@ -27,8 +27,35 @@ describe("tokenize", () => {
     ]);
   });
 
+  it("colours scene, Main and Content on their own when accessed, not their dot", () => {
+    expect(kinds("scene.visits += Main.Count(Content.King)")).toEqual([
+      ["scene", "scene"],
+      ["operator", "."],
+      ["property", "visits"],
+      ["operator", "+="],
+      ["main", "Main"],
+      ["operator", "."],
+      ["function", "Count"],
+      ["operator", "("],
+      ["content", "Content"],
+      ["operator", "."],
+      ["property", "King"],
+      ["operator", ")"],
+    ]);
+    // Only as the object being accessed: not on their own, nor as a property of something else.
+    expect(kinds("scene")).toEqual([["plain", "scene"]]);
+    expect(kinds("Main")).toEqual([["type", "Main"]]);
+    expect(kinds("x.scene.y")).toEqual([
+      ["plain", "x"],
+      ["operator", "."],
+      ["property", "scene"],
+      ["operator", "."],
+      ["property", "y"],
+    ]);
+  });
+
   it("tells calls, methods, types and literals apart", () => {
-    expect(kinds("Main.Sprite")).toEqual([["type", "Main"], ["operator", "."], ["property", "Sprite"]]);
+    expect(kinds("Sprites.Hero")).toEqual([["type", "Sprites"], ["operator", "."], ["property", "Hero"]]);
     expect(kinds("quest.start(true)")).toEqual([
       ["plain", "quest"],
       ["operator", "."],
