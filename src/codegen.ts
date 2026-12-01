@@ -36,17 +36,42 @@ function imageExpression(content: string): string {
   return IMAGE_PREFIX + (e.startsWith(IMAGE_PREFIX) ? e.slice(IMAGE_PREFIX.length) : e);
 }
 
-/** One piece of a text line: literal text, or a value the bracketed text refers to. */
-export type TextPart = { kind: "text"; text: string } | { kind: "ref"; module: "Main" | "Content"; name: string };
+/** One piece of a text line: literal text, a value the bracketed text refers to, or a verb (Main.Verb("take")). */
+export type TextPart =
+  | { kind: "text"; text: string }
+  | { kind: "ref"; module: "Main" | "Content"; name: string }
+  | { kind: "verb"; verb: string };
 
-/** The articles a bracket may start with; they're exported by the destination's Main under these names. */
-const ARTICLES: Record<string, string> = { an: "An", the: "The" };
+/**
+ * The words a bracket may start with, before a name; they're exported by the destination's Main under these
+ * names. "Regarding" writes nothing, but makes the name the prior named object.
+ */
+const ARTICLES: Record<string, string> = { a: "A", an: "An", the: "The", regarding: "Regarding" };
+
+/** Single-word brackets that are exports of Main: pronouns about the prior named object, and common verbs. */
+const MAIN_WORDS: Record<string, string> = {
+  they: "They",
+  them: "Them",
+  their: "Their",
+  theirs: "Theirs",
+  themselves: "Themselves",
+  "they're": "TheyRe",
+  theyre: "TheyRe",
+  are: "Are",
+  have: "Have",
+  do: "Do",
+  were: "Were",
+};
 
 /**
  * Splits a text line on its bracketed parts. "You notice [the King] and decide" ->
- * "You notice ", Main.The, Content.King, " and decide". A bracket may start with An or The (any case), which
- * becomes Main.An / Main.The; the rest of it names an export of Content. `problems` explains brackets that
- * don't fit that shape (they're still exported, as best they can be).
+ * "You notice ", Main.The, Content.King, " and decide". A bracket may be:
+ * - A, An, The or Regarding (any case) and a name: Main.A / An / The / Regarding, then Content.<name>;
+ * - a pronoun ([They], [them], [their], [theirs], [themselves], [They're]) or [are], [have], [do], [were]
+ *   (any case): Main.They, Main.TheyRe, Main.Are...;
+ * - another lowercase word, a verb: [take] -> Main.Verb("take");
+ * - a name: Content.<name>.
+ * `problems` explains brackets that don't fit those shapes (they're still exported, as best they can be).
  */
 export function parseTextLine(line: string): { parts: TextPart[]; problems: string[] } {
   const parts: TextPart[] = [];
@@ -68,6 +93,18 @@ export function parseTextLine(line: string): { parts: TextPart[]; problems: stri
       continue;
     }
     const bracket = `[${words.join(" ")}]`;
+    if (words.length === 1) {
+      const word = words[0].replace(/’/g, "'");
+      const mainWord = MAIN_WORDS[word.toLowerCase()];
+      if (mainWord) {
+        parts.push({ kind: "ref", module: "Main", name: mainWord });
+        continue;
+      }
+      if (/^[a-z][a-z'-]*$/.test(word) && !ARTICLES[word]) {
+        parts.push({ kind: "verb", verb: word });
+        continue;
+      }
+    }
     const article = ARTICLES[words[0].toLowerCase()];
     if (article) {
       parts.push({ kind: "ref", module: "Main", name: article });
@@ -76,7 +113,9 @@ export function parseTextLine(line: string): { parts: TextPart[]; problems: stri
     if (words.length + (article ? 1 : 0) > 2) {
       problems.push(`${bracket} has more than two words (only an article and a name)`);
     } else if (words.length > 1) {
-      problems.push(`${bracket} has two words, but the first isn't An or The`);
+      problems.push(`${bracket} has two words, but the first isn't A, An, The or Regarding`);
+    } else if (article && words.length === 0) {
+      problems.push(`${bracket} has ${article} but no name after it`);
     } else if (words.length === 1 && !IDENT_RE.test(words[0])) {
       problems.push(`${bracket}: "${words[0]}" isn't a valid name`);
     }
@@ -88,8 +127,8 @@ export function parseTextLine(line: string): { parts: TextPart[]; problems: stri
   const trimmed = parts.flatMap((p, i): TextPart[] => {
     if (p.kind !== "text") return [p];
     let text = p.text;
-    if (parts[i - 1]?.kind === "ref") text = text.trimStart();
-    if (parts[i + 1]?.kind === "ref") text = text.trimEnd();
+    if (parts[i - 1] && parts[i - 1].kind !== "text") text = text.trimStart();
+    if (parts[i + 1] && parts[i + 1].kind !== "text") text = text.trimEnd();
     return text ? [{ kind: "text", text }] : [];
   });
   return { parts: trimmed, problems };
@@ -98,6 +137,7 @@ export function parseTextLine(line: string): { parts: TextPart[]; problems: stri
 /** A text part as a TypeScript expression: a string literal, or a reference into Main / Content. */
 function textPartExpression(p: TextPart): string {
   if (p.kind === "text") return JSON.stringify(p.text);
+  if (p.kind === "verb") return `Main.Verb(${JSON.stringify(p.verb)})`;
   return IDENT_RE.test(p.name) ? `${p.module}.${p.name}` : `${p.module}[${JSON.stringify(p.name)}]`;
 }
 
@@ -237,17 +277,17 @@ export function validate(
   const start = nodes.find((n) => n.id === settings.startNodeId);
   if (!start) problems.push({ level: "error", message: "No first node is set." });
 
-  // Image nodes and text articles refer to Main: without the Main import, the header has to bring it into scope.
+  // Image nodes and text articles, pronouns and verbs refer to Main: without the Main import, the header has to bring it into scope.
   const usesMain = (n: DNode) =>
     n.data.kind === "image" ||
     (n.data.kind === "text" &&
-      n.data.items.some((it) => parseTextLine(singleLine(it.content)).parts.some((p) => p.kind === "ref" && p.module === "Main")));
+      n.data.items.some((it) => parseTextLine(singleLine(it.content)).parts.some((p) => p.kind === "verb" || (p.kind === "ref" && p.module === "Main"))));
   const firstMainUser = nodes.find(usesMain);
   if (!folderSettings.importMain && firstMainUser && !/\bMain\b/.test(settings.header)) {
     problems.push({
       level: "warning",
       message:
-        "Image nodes and text articles ([The ...], [An ...]) refer to Main, but the folder settings turn off the Main import. Import Main in the file header.",
+        "Image nodes and text articles, pronouns and verbs ([The ...], [They], [take]...) refer to Main, but the folder settings turn off the Main import. Import Main in the file header.",
       nodeId: firstMainUser.id,
     });
   }
@@ -391,7 +431,7 @@ export interface DialogueTextNode {
   type: "text";
   /**
    * The lines of text, in order. Each line is its pieces: strings, and the values its bracketed parts refer to
-   * ("[the King]" -> Main.The, Content.King).
+   * ("[the King]" -> Main.The, Content.King; "[They]" -> Main.They; "[take]" -> Main.Verb("take")).
    */
   content: ${f("any[][]")};
   next: DialogueNodeId | null;

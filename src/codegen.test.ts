@@ -482,10 +482,57 @@ describe("text line brackets", () => {
     expect(parseTextLine("[Theodore]").parts).toEqual([{ kind: "ref", module: "Content", name: "Theodore" }]);
   });
 
+  it("recognizes A and Regarding before a name", () => {
+    const refs = (line: string) => parseTextLine(line).parts.filter((p) => p.kind !== "text");
+    expect(refs("[a Guard] [Regarding King]")).toEqual([
+      { kind: "ref", module: "Main", name: "A" },
+      { kind: "ref", module: "Content", name: "Guard" },
+      { kind: "ref", module: "Main", name: "Regarding" },
+      { kind: "ref", module: "Content", name: "King" },
+    ]);
+    expect(parseTextLine("[a Guard] [regarding King]").problems).toEqual([]);
+    expect(parseTextLine("[the]").problems).toContainEqual(expect.stringContaining("no name after it"));
+  });
+
+  it("turns pronouns and common verbs into Main exports, and other lowercase words into Main.Verb", () => {
+    const main = (name: string) => ({ kind: "ref", module: "Main", name });
+    const { parts, problems } = parseTextLine(
+      "[They] [them] [their] [theirs] [themselves] [They're] [they’re] [are] [Have] [do] [were] [take]",
+    );
+    expect(parts).toEqual([
+      main("They"),
+      main("Them"),
+      main("Their"),
+      main("Theirs"),
+      main("Themselves"),
+      main("TheyRe"),
+      main("TheyRe"),
+      main("Are"),
+      main("Have"),
+      main("Do"),
+      main("Were"),
+      { kind: "verb", verb: "take" },
+    ]);
+    expect(problems).toEqual([]);
+  });
+
+  it("exports pronouns and verbs from Main", () => {
+    const s: ProjectSettings = { name: "T", header: "", startNodeId: "t" };
+    const n: DNode = {
+      id: "t",
+      type: "dialogue",
+      position: { x: 0, y: 0 },
+      data: { kind: "text", content: "", items: [{ id: "l", content: "[The King] looks at you. [They] [take] a step." }] },
+    };
+    expect(generate(s, [n], [])).toContain(
+      'return [[Main.The, Content.King, "looks at you.", Main.They, Main.Verb("take"), "a step."]];',
+    );
+  });
+
   it("warns about brackets that aren't an article and a name", () => {
     const problems = (line: string) => parseTextLine(line).problems;
     expect(problems("[the Old King]")).toContainEqual(expect.stringContaining("more than two words"));
-    expect(problems("[Old King]")).toContainEqual(expect.stringContaining("isn't An or The"));
+    expect(problems("[Old King]")).toContainEqual(expect.stringContaining("isn't A, An, The or Regarding"));
     expect(problems("[]")).toContainEqual(expect.stringContaining("empty brackets"));
     expect(problems("[the King")).toContainEqual(expect.stringContaining("unmatched bracket"));
     expect(problems("[the King] and [an Apple]")).toEqual([]);
