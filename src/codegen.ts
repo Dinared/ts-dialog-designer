@@ -36,6 +36,71 @@ function imageExpression(content: string): string {
   return IMAGE_PREFIX + (e.startsWith(IMAGE_PREFIX) ? e.slice(IMAGE_PREFIX.length) : e);
 }
 
+/** One piece of a text line: literal text, or a value the bracketed text refers to. */
+export type TextPart = { kind: "text"; text: string } | { kind: "ref"; module: "Main" | "Content"; name: string };
+
+/** The articles a bracket may start with; they're exported by the destination's Main under these names. */
+const ARTICLES: Record<string, string> = { an: "An", the: "The" };
+
+/**
+ * Splits a text line on its bracketed parts. "You notice [the King] and decide" ->
+ * "You notice ", Main.The, Content.King, " and decide". A bracket may start with An or The (any case), which
+ * becomes Main.An / Main.The; the rest of it names an export of Content. `problems` explains brackets that
+ * don't fit that shape (they're still exported, as best they can be).
+ */
+export function parseTextLine(line: string): { parts: TextPart[]; problems: string[] } {
+  const parts: TextPart[] = [];
+  const problems: string[] = [];
+  const pushText = (text: string) => {
+    if (!text) return;
+    if (/[[\]]/.test(text)) problems.push(`has an unmatched bracket in "${line}"`);
+    const last = parts[parts.length - 1];
+    if (last?.kind === "text") last.text += text;
+    else parts.push({ kind: "text", text });
+  };
+  const re = /\[([^[\]]*)\]/g;
+  let at = 0;
+  for (let m: RegExpExecArray | null; (m = re.exec(line)); at = re.lastIndex) {
+    pushText(line.slice(at, m.index));
+    const words = m[1].trim().split(/\s+/).filter(Boolean);
+    if (words.length === 0) {
+      problems.push(`has empty brackets in "${line}"`);
+      continue;
+    }
+    const bracket = `[${words.join(" ")}]`;
+    const article = ARTICLES[words[0].toLowerCase()];
+    if (article) {
+      parts.push({ kind: "ref", module: "Main", name: article });
+      words.shift();
+    }
+    if (words.length + (article ? 1 : 0) > 2) {
+      problems.push(`${bracket} has more than two words (only an article and a name)`);
+    } else if (words.length > 1) {
+      problems.push(`${bracket} has two words, but the first isn't An or The`);
+    } else if (words.length === 1 && !IDENT_RE.test(words[0])) {
+      problems.push(`${bracket}: "${words[0]}" isn't a valid name`);
+    }
+    // Several words still export (as Content["Old King"]), so the problem shows up in the destination too.
+    if (words.length) parts.push({ kind: "ref", module: "Content", name: words.join(" ") });
+  }
+  pushText(line.slice(at));
+  // The destination spaces references itself, so text next to one drops the spaces on that side.
+  const trimmed = parts.flatMap((p, i): TextPart[] => {
+    if (p.kind !== "text") return [p];
+    let text = p.text;
+    if (parts[i - 1]?.kind === "ref") text = text.trimStart();
+    if (parts[i + 1]?.kind === "ref") text = text.trimEnd();
+    return text ? [{ kind: "text", text }] : [];
+  });
+  return { parts: trimmed, problems };
+}
+
+/** A text part as a TypeScript expression: a string literal, or a reference into Main / Content. */
+function textPartExpression(p: TextPart): string {
+  if (p.kind === "text") return JSON.stringify(p.text);
+  return IDENT_RE.test(p.name) ? `${p.module}.${p.name}` : `${p.module}[${JSON.stringify(p.name)}]`;
+}
+
 /** Settings for a whole dialogue folder, kept in FOLDER_SETTINGS_FILE at its root. */
 export interface FolderSettings {
   /** The type image nodes return, as written in Definitions.ts (where Main is imported). */
@@ -172,14 +237,18 @@ export function validate(
   const start = nodes.find((n) => n.id === settings.startNodeId);
   if (!start) problems.push({ level: "error", message: "No first node is set." });
 
-  // Image nodes return Main.<name>: without the Main import, the header has to bring Main into scope.
-  const firstImage = nodes.find((n) => n.data.kind === "image");
-  if (!folderSettings.importMain && firstImage && !/\bMain\b/.test(settings.header)) {
+  // Image nodes and text articles refer to Main: without the Main import, the header has to bring it into scope.
+  const usesMain = (n: DNode) =>
+    n.data.kind === "image" ||
+    (n.data.kind === "text" &&
+      n.data.items.some((it) => parseTextLine(singleLine(it.content)).parts.some((p) => p.kind === "ref" && p.module === "Main")));
+  const firstMainUser = nodes.find(usesMain);
+  if (!folderSettings.importMain && firstMainUser && !/\bMain\b/.test(settings.header)) {
     problems.push({
       level: "warning",
       message:
-        "Image nodes return Main.<name>, but the folder settings turn off the Main import. Import Main in the file header.",
-      nodeId: firstImage.id,
+        "Image nodes and text articles ([The ...], [An ...]) refer to Main, but the folder settings turn off the Main import. Import Main in the file header.",
+      nodeId: firstMainUser.id,
     });
   }
 
@@ -225,6 +294,11 @@ export function validate(
         problems.push({ level: "warning", message: `${label} has no lines.`, nodeId: n.id });
       } else if (n.data.items.some((it) => !it.content.trim())) {
         problems.push({ level: "warning", message: `${label} has an empty line.`, nodeId: n.id });
+      }
+      for (const it of n.data.items) {
+        for (const p of parseTextLine(singleLine(it.content)).problems) {
+          problems.push({ level: "warning", message: `${label}: ${p}.`, nodeId: n.id });
+        }
       }
     }
     if (n.data.kind === "image" && !n.data.content.trim()) {
@@ -315,8 +389,11 @@ export interface DialogueImageNode {
 
 export interface DialogueTextNode {
   type: "text";
-  /** The lines of text, in order. */
-  content: ${f("string[]")};
+  /**
+   * The lines of text, in order. Each line is its pieces: strings, and the values its bracketed parts refer to
+   * ("[the King]" -> Main.The, Content.King).
+   */
+  content: ${f("any[][]")};
   next: DialogueNodeId | null;
 }
 
@@ -441,8 +518,10 @@ export function generate(
         break;
       }
       case "text": {
-        // One line stays on one line; several get one per row.
-        const strings = items.map((it) => JSON.stringify(singleLine(it.content)));
+        // Each line is an array of its pieces. One line stays on one line; several get one per row.
+        const strings = items.map(
+          (it) => `[${parseTextLine(singleLine(it.content)).parts.map(textPartExpression).join(", ")}]`,
+        );
         const body =
           strings.length <= 1
             ? `${i4}return [${strings.join("")}];`

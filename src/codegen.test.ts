@@ -8,6 +8,7 @@ import {
   folderSettingsFrom,
   generate,
   generateDefinitions,
+  parseTextLine,
   relativeModule,
   toIdentifier,
   validate,
@@ -135,8 +136,8 @@ describe("generate", () => {
     // Image: returned expression, not quoted.
     expect(code).toContain(`"${portrait}": {\n      type: "image",\n      content: () => {\n        return Main.MerchantSmiling;`);
     expect(code).toMatch(new RegExp(`return Main.MerchantSmiling;\\n\\s+\\},\\n\\s+next: "${greeting}"`));
-    // Text: an array of lines, one per row when there are several.
-    expect(code).toContain('return [\n          "Welcome, traveler!",\n          "Care to buy a map?",\n        ];');
+    // Text: an array of lines (each an array of its pieces), one per row when there are several.
+    expect(code).toContain('return [\n          ["Welcome, traveler!"],\n          ["Care to buy a map?"],\n        ];');
     // Script: statements inside the function body.
     expect(code).toMatch(/content: \(\) => \{\n\s+player\.gold -= 10;\n\s+player\.metMerchant = true;\n\s+\}/);
     // Branching: condition returned, links to targets, fallback.
@@ -157,7 +158,7 @@ describe("generate", () => {
     expect(code).toContain(`"${offerLabel}": {\n      type: "label",\n      name: "MerchantOffer",\n      next: "${offer}",`);
     expect(code).toContain(`"${retry}": {\n      type: "goto",\n      next: () => {\n        return MerchantOffer;\n      },\n    },`);
     expect(code).toContain(`"${greeting}": {`);
-    expect(code).toMatch(new RegExp(`return \\["Come back when you have 10 gold."\\];\\n\\s+\\},\\n\\s+next: "${retry}"`));
+    expect(code).toMatch(new RegExp(`return \\[\\["Come back when you have 10 gold."\\]\\];\\n\\s+\\},\\n\\s+next: "${retry}"`));
   });
 
   it("allows gotos to labels defined elsewhere", () => {
@@ -299,7 +300,7 @@ describe("generate", () => {
     expect(code).toContain("text: () => {");
     // A condition is a single line, even if it came in with a line break.
     expect(code).toContain("return player.gold >= 10 && player.gold < 99;");
-    expect(code).toContain('return ["He said \\"hi\\" and left `${x}`"];');
+    expect(code).toContain('return [["He said \\"hi\\" and left `${x}`"]];');
     expect(code).toContain("return Main.MerchantSmiling;");
     expect(code).not.toContain("Main.Main.");
     expect(code).not.toContain("ImageContent");
@@ -454,4 +455,53 @@ describe("gotos into other dialogues", () => {
   function settings0(): ProjectSettings {
     return settingsFor("Solo", ids.aLabel);
   }
+});
+
+describe("text line brackets", () => {
+  it("splits a line into text, articles from Main and names from Content", () => {
+    expect(parseTextLine("You notice [the King] and decide to talk to him.")).toEqual({
+      parts: [
+        { kind: "text", text: "You notice" },
+        { kind: "ref", module: "Main", name: "The" },
+        { kind: "ref", module: "Content", name: "King" },
+        { kind: "text", text: "and decide to talk to him." },
+      ],
+      problems: [],
+    });
+  });
+
+  it("recognizes An and The in any capitalization, and names without an article", () => {
+    const refs = (line: string) => parseTextLine(line).parts.filter((p) => p.kind === "ref");
+    expect(refs("[AN Apple] [tHe Sword] [Merchant]")).toEqual([
+      { kind: "ref", module: "Main", name: "An" },
+      { kind: "ref", module: "Content", name: "Apple" },
+      { kind: "ref", module: "Main", name: "The" },
+      { kind: "ref", module: "Content", name: "Sword" },
+      { kind: "ref", module: "Content", name: "Merchant" },
+    ]);
+    expect(parseTextLine("[Theodore]").parts).toEqual([{ kind: "ref", module: "Content", name: "Theodore" }]);
+  });
+
+  it("warns about brackets that aren't an article and a name", () => {
+    const problems = (line: string) => parseTextLine(line).problems;
+    expect(problems("[the Old King]")).toContainEqual(expect.stringContaining("more than two words"));
+    expect(problems("[Old King]")).toContainEqual(expect.stringContaining("isn't An or The"));
+    expect(problems("[]")).toContainEqual(expect.stringContaining("empty brackets"));
+    expect(problems("[the King")).toContainEqual(expect.stringContaining("unmatched bracket"));
+    expect(problems("[the King] and [an Apple]")).toEqual([]);
+  });
+
+  it("exports each text line as an array of its pieces and validates brackets", () => {
+    const s: ProjectSettings = { name: "T", header: "", startNodeId: "t" };
+    const n: DNode = {
+      id: "t",
+      type: "dialogue",
+      position: { x: 0, y: 0 },
+      data: { kind: "text", content: "", items: [{ id: "l", content: "You notice [the King] and [the Old King]." }] },
+    };
+    expect(generate(s, [n], [])).toContain(
+      'return [["You notice", Main.The, Content.King, "and", Main.The, Content["Old King"], "."]];',
+    );
+    expect(validate(s, [n], []).map((p) => p.message)).toContainEqual(expect.stringContaining("more than two words"));
+  });
 });
