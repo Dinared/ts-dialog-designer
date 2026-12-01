@@ -13,6 +13,8 @@ import {
 const IND = "  ";
 
 const IDENT_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+/** A bracket's name is code after the article; it must at least start with an identifier ([The King.getNickname()]). */
+const LEADING_IDENT_RE = /^[A-Za-z_$]/;
 const RESERVED = new Set(
   (
     "break case catch class const continue debugger default delete do else enum export extends false finally for " +
@@ -70,7 +72,8 @@ const MAIN_WORDS: Record<string, string> = {
  * - a pronoun ([They], [them], [their], [theirs], [themselves], [They're]) or [are], [have], [do], [were]
  *   (any case): Main.They, Main.TheyRe, Main.Are...;
  * - another lowercase word, a verb: [take] -> Main.Verb("take");
- * - a name: Content.<name>.
+ * - a name: Content.<name>. The name (everything after the article) is code, sent exactly as written:
+ *   [The King.getNickname()] -> Main.The, Content.King.getNickname().
  * `problems` explains brackets that don't fit those shapes (they're still exported, as best they can be).
  */
 export function parseTextLine(line: string): { parts: TextPart[]; problems: string[] } {
@@ -105,10 +108,12 @@ export function parseTextLine(line: string): { parts: TextPart[]; problems: stri
         continue;
       }
     }
+    let rest = m[1].trim();
     const article = ARTICLES[words[0].toLowerCase()];
     if (article) {
       parts.push({ kind: "ref", module: "Main", name: article });
       words.shift();
+      rest = rest.slice(rest.search(/\s|$/)).trim();
     }
     if (words.length + (article ? 1 : 0) > 2) {
       problems.push(`${bracket} has more than two words (only an article and a name)`);
@@ -116,11 +121,11 @@ export function parseTextLine(line: string): { parts: TextPart[]; problems: stri
       problems.push(`${bracket} has two words, but the first isn't A, An, The or Regarding`);
     } else if (article && words.length === 0) {
       problems.push(`${bracket} has ${article} but no name after it`);
-    } else if (words.length === 1 && !IDENT_RE.test(words[0])) {
-      problems.push(`${bracket}: "${words[0]}" isn't a valid name`);
+    } else if (words.length === 1 && !LEADING_IDENT_RE.test(words[0])) {
+      problems.push(`${bracket}: "${words[0]}" doesn't start with a valid name`);
     }
-    // Several words still export (as Content["Old King"]), so the problem shows up in the destination too.
-    if (words.length) parts.push({ kind: "ref", module: "Content", name: words.join(" ") });
+    // The part after the article is code, sent exactly as written: [The King.getNickname()] -> Content.King.getNickname().
+    if (rest) parts.push({ kind: "ref", module: "Content", name: rest });
   }
   pushText(line.slice(at));
   // The destination spaces references itself, so text next to one drops the spaces on that side.
@@ -138,7 +143,7 @@ export function parseTextLine(line: string): { parts: TextPart[]; problems: stri
 function textPartExpression(p: TextPart): string {
   if (p.kind === "text") return JSON.stringify(p.text);
   if (p.kind === "verb") return `Main.Verb(${JSON.stringify(p.verb)})`;
-  return IDENT_RE.test(p.name) ? `${p.module}.${p.name}` : `${p.module}[${JSON.stringify(p.name)}]`;
+  return `${p.module}.${p.name}`;
 }
 
 /** Settings for a whole dialogue folder, kept in FOLDER_SETTINGS_FILE at its root. */

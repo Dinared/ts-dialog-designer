@@ -547,8 +547,24 @@ describe("text line brackets", () => {
       data: { kind: "text", content: "", items: [{ id: "l", content: "You notice [the King] and [the Old King]." }] },
     };
     expect(generate(s, [n], [])).toContain(
-      'return [["You notice", Main.The, Content.King, "and", Main.The, Content["Old King"], "."]];',
+      'return [["You notice", Main.The, Content.King, "and", Main.The, Content.Old King, "."]];',
     );
     expect(validate(s, [n], []).map((p) => p.message)).toContainEqual(expect.stringContaining("more than two words"));
+  });
+
+  it("sends the part after the article to the code exactly as written", () => {
+    expect(parseTextLine("[The King.getNickname()] asks you a question: do you bleed?")).toEqual({
+      parts: [
+        { kind: "ref", module: "Main", name: "The" },
+        { kind: "ref", module: "Content", name: "King.getNickname()" },
+        { kind: "text", text: "asks you a question: do you bleed?" },
+      ],
+      problems: [],
+    });
+    expect(parseTextLine("[King.title]").parts).toEqual([{ kind: "ref", module: "Content", name: "King.title" }]);
+    const { parts, problems } = parseTextLine("[the King.greet(a,  b)]");
+    expect(parts[1]).toEqual({ kind: "ref", module: "Content", name: "King.greet(a,  b)" });
+    expect(problems).toContainEqual(expect.stringContaining("more than two words"));
+    expect(parseTextLine("[the 3rd]").problems).toContainEqual(expect.stringContaining("valid name"));
   });
 });
